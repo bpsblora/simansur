@@ -2047,7 +2047,7 @@
           if (ready()) continue;
           await new Promise((resolve, reject) => {
             const script = document.createElement('script');
-            script.src = 'https://cdn.jsdelivr.net/npm/' + path;
+            script.src = 'vendor/' + path;
             script.onload = resolve;
             script.onerror = reject;
             document.head.append(script);
@@ -2068,7 +2068,7 @@
     byId('btnExportExcel').addEventListener('click', async (event) => {
       const request = logRequest;
       if (AppState.logs.length && !await loadExportTools(event.currentTarget, [
-        [() => window.XLSX, 'xlsx@0.18.5/dist/xlsx.full.min.js']
+        [() => window.XLSX, 'xlsx.full.min.js']
       ])) return;
       if (request !== logRequest) return;
       const tahun = document.getElementById('globalYearSelect').value;
@@ -2078,8 +2078,8 @@
     byId('btnExportPdf').addEventListener('click', async (event) => {
       const request = logRequest;
       if (AppState.logs.length && !await loadExportTools(event.currentTarget, [
-        [() => window.jspdf?.jsPDF, 'jspdf@2.5.1/dist/jspdf.umd.min.js'],
-        [() => window.jspdf?.jsPDF?.API.autoTable, 'jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js']
+        [() => window.jspdf?.jsPDF, 'jspdf.umd.min.js'],
+        [() => window.jspdf?.jsPDF?.API.autoTable, 'jspdf.plugin.autotable.min.js']
       ])) return;
       if (request !== logRequest) return;
       const tahun = document.getElementById('globalYearSelect').value;

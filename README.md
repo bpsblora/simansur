@@ -18,7 +18,7 @@
 - Untuk antarmuka ini, gunakan Web App yang sudah mendukung sesi bertoken, `initData`, `getLogs`, `getCounters`, dan `previewNomor`. Berkas Apps Script dan database tidak perlu diunggah ke GitHub Pages.
 - Tombol **Apa itu token tim?** membuka panduan pada halaman masuk. Jika belum dibaca, panduan tampil otomatis setelah login pertama di browser tersebut. Buka lagi melalui **Tentang token tim** di sidebar.
 - Dashboard dan Buku Agenda memakai tahun dan filter yang sama. Klik **Belum diarsipkan** untuk meninjau surat yang perlu diarsipkan. Di Buku Agenda, **Tim saya** menyalakan atau mematikan filter tim aktif.
-- Pustaka antarmuka berada di `vendor/` bersama lisensinya. Sertakan folder ini dan `surat.svg` saat menerbitkan. Font memakai Google Fonts dengan cadangan sistem. Pustaka ekspor Excel dan PDF diambil dari jsDelivr saat tombol ekspor ditekan.
+- Pustaka antarmuka berada di `vendor/` bersama lisensinya. Sertakan folder ini dan `surat.svg` saat menerbitkan. Font memakai Google Fonts dengan cadangan sistem. Pustaka ekspor Excel dan PDF dimuat dari folder lokal `vendor/` saat tombol ekspor ditekan.
 - Login kini menghasilkan **token sesi** (berlaku 6 jam). Semua aksi selain `initData` dan `login` ditolak tanpa token yang valid; identitas tim diambil dari sesi, bukan dari kiriman klien. Sesi lama di browser otomatis dianggap kedaluwarsa dan pengguna diminta login ulang.
 - PIN salah 5 kali mengunci login tim tersebut selama 15 menit.
 - Penerbitan nomor memakai `request_id` sehingga klik ganda atau ulang setelah timeout tidak menerbitkan nomor dua kali. Maksimal 200 nomor per penerbitan (`MAX_BATCH`, sinkronkan nilainya di `js/config.js` dan `Code.gs`).
