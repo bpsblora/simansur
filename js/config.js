@@ -27,6 +27,7 @@ const SIMANSUR_CONFIG = {
 
   VIEW_META: {
     dashboard: { title: 'Dashboard' },
+    paket: { title: 'Paket Kegiatan' },
     generator: { title: 'Ambil Nomor' },
     agenda: { title: 'Buku Agenda' },
     kamus: { title: 'Kamus Gabfas' }

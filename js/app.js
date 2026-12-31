@@ -217,6 +217,7 @@
       const res = await apiGet('initData');
       const data = res.data || {};
       masterSnapshot = data;
+      AppState.paketReady = data.paket_ready === true;
 
       AppState.timList = Array.isArray(data.tim) ? data.tim : [];
       if (Array.isArray(data.kategori) && data.kategori.length > 0) {
@@ -434,6 +435,7 @@
       gabfasInput.removeAttribute('required');
     }
 
+    window.Paket?.category(idKat);
     updateLocalLivePreview();
   }
 
@@ -552,6 +554,23 @@
     document.getElementById('sidebarKodeUnit').textContent = tim.kode_unit;
 
     if (byId('loginPinInput').type === 'text') byId('togglePinVisibility').click();
+    window.Paket?.init({
+      enabled: AppState.paketReady, team: tim.kode_tim, post: apiPost, get: apiGet,
+      go: switchView, requestId: getRequestIdFor,
+      issued(rows, year) {
+        AppState.requestId = AppState.requestSig = null;
+        AppState.lastGeneratedList = rows;
+        renderGeneratedResults(rows);
+        fetchLogsAndDashboard();
+        fetchCounters(year, true);
+      },
+      select(id) {
+        AppState.selectedKategoriByKelompok.PPK = id;
+        AppState.activeKelompokTab = 'PPK';
+        renderAllSubjenisPillGrids();
+        switchView('generator');
+      }
+    });
     switchView(location.hash.slice(1) || 'dashboard', false);
     fetchLogsAndDashboard();
     fetchCounters(currentFormYear(), true);
@@ -561,6 +580,7 @@
     if (skipRemote !== true && AppState.sessionTim && AppState.sessionTim.token) {
       apiPost({ action: 'logout' }).catch(() => {});
     }
+    window.Paket?.clear();
     clearTimeout(filterDebounceTimer);
     logRequest++;
     byId('tokenHelp').close();
@@ -589,6 +609,7 @@
    * ==========================================================================
    */
   function switchView(viewName, push = true) {
+    if (viewName === 'paket' && !AppState.paketReady) viewName = 'dashboard';
     if (!Object.hasOwn(SIMANSUR_CONFIG.VIEW_META, viewName)) viewName = 'dashboard';
     if (push && location.hash !== '#' + viewName) history.pushState(null, '', '#' + viewName);
     AppState.activeView = viewName;
@@ -612,7 +633,9 @@
     window.scrollTo(0, 0);
     byId('pageTitle').focus({ preventScroll: true });
 
+    if (viewName === 'paket') window.Paket?.open();
     if (viewName === 'generator') {
+      window.Paket?.category(byId('genSelectedKategoriId').value, true);
       updateLocalLivePreview();
     }
   }
@@ -1929,7 +1952,9 @@
       const label = button.innerHTML;
       setButtonLoading(button, true, '<span class="visually-hidden">Sinkronisasi</span>');
       try {
+        const wasReady = AppState.paketReady;
         const masterReady = await loadMasterData(true);
+        if (masterReady && wasReady !== AppState.paketReady) { location.reload(); return; }
         const logsReady = await fetchLogsAndDashboard();
         const countersReady = await fetchCounters(currentFormYear(), true);
         if (!AppState.sessionTim) return;

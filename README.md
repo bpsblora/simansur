@@ -32,3 +32,15 @@
 - Bila belum ada nomor bertanggal sebelum itu, dipakai nomor baru yang ditandai backdate.
 - Pilihan lain ada di **Opsi lanjutan**: "Selalu nomor baru" dan "Sisipan manual".
 - Keterbatasan: huruf sisipan diberikan menurut urutan pembuatan, tidak disusun ulang menurut tanggal. Bila surat 20 Agustus dibuat lebih dulu daripada surat 15 Agustus, hasilnya `.A` (20 Agt) dan `.B` (15 Agt).
+
+## Paket kegiatan SPK dan BAST
+
+Menu muncul saat API `initData` memberikan `paket_ready: true`. Dengan API lama, aplikasi tetap menggunakan formulir lama. Kode Apps Script, template instansi, ID folder, dan data mitra disimpan di luar repositori publik.
+
+1. Pilih jenis SPK mitra di **Ambil Nomor**. Pilih paket yang sudah ada atau isi kegiatan dan periode baru. Tentukan tanggal pelaksanaan, cari mitra Kepka, lalu sesuaikan jabatan per kegiatan.
+2. Buka **Paket Kegiatan** untuk mengisi pekerjaan, tarif, dan target tiap SPK. Isi volume dapat ditempel dari Excel atau diimpor dari XLSX dengan kolom ID Sobat, email atau nama lengkap yang unik dan kolom sesuai nama pekerjaan.
+3. Pilih **Ambil nomor BAST** untuk SPK yang telah selesai. Isikan realisasi pada paket yang sama.
+4. Pilih **Lanjut ke Word** untuk memuat template resmi atau mengunggah DOCX. Sorot teks dalam satu paragraf dan tandai kolomnya. Periksa teks tetap dan tata letak di Word sebelum mencetak. Hasil gabungan berupa ZIP berisi satu DOCX per mitra.
+5. PPK dapat membuka dokumen semua paket. Editor resmi ditentukan oleh server. Akses paket dan pengubahan draf diperiksa di server berdasarkan sesi.
+
+Pemrosesan DOCX menggunakan fflate 0.8.3 (MIT, lihat `vendor/fflate-LICENSE.txt`). Pastikan berkas yang diimpor berasal dari sumber tepercaya.

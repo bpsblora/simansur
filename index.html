@@ -18,6 +18,7 @@
 
   <!-- Custom CSS -->
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/paket.css" />
 </head>
 <body>
 
@@ -148,6 +149,9 @@
         <a href="#generator" class="nav-item-link" data-view="generator">
           <i class="bi bi-plus-circle-fill"></i>
           <span>Ambil Nomor</span>
+        </a>
+        <a href="#paket" class="nav-item-link d-none" data-view="paket" id="paketNav">
+          <i class="bi bi-folder-fill"></i><span>Paket Kegiatan</span>
         </a>
         <a href="#agenda" class="nav-item-link" data-view="agenda">
           <i class="bi bi-archive-fill"></i>
@@ -438,7 +442,8 @@
           </div>
 
           <!-- FORM UTAMA & LIVE PREVIEW DI BAWAH KONTEN TAB -->
-          <div class="row g-4">
+          <div id="paketForm" class="pk d-none"></div>
+          <div id="legacyForm" class="row g-4">
             <div class="col-lg-7">
               <div class="card border-0 shadow-sm">
                 <div class="card-body p-4">
@@ -617,6 +622,7 @@
         <!-- =============================================================== -->
         <!-- VIEW 3: BUKU AGENDA & KEARSIPAN DIGITAL                         -->
         <!-- =============================================================== -->
+        <section id="view-paket" class="view-section pk d-none"></section>
         <section id="view-agenda" class="view-section d-none">
           <div class="card border-0 shadow-sm">
             <div class="card-header bg-white border-bottom py-3">
@@ -970,6 +976,9 @@
   <script src="js/kamus-data.js"></script>
   <script src="js/kamus-tree.js"></script>
   <script src="js/export.js"></script>
+  <script src="vendor/fflate.min.js"></script>
+  <script src="js/word.js"></script>
+  <script src="js/paket.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
