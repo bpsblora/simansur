@@ -37,7 +37,11 @@
 
 Menu muncul saat API `initData` memberikan `paket_ready: true`. Dengan API lama, aplikasi tetap menggunakan formulir lama. Kode Apps Script, template instansi, ID folder, dan data mitra disimpan di luar repositori publik.
 
-1. Pilih jenis SPK mitra di **Ambil Nomor**. Pilih paket yang sudah ada atau isi kegiatan dan periode baru. Tentukan tanggal pelaksanaan, cari mitra Kepka, lalu sesuaikan jabatan per kegiatan.
+Pada API versi 2, pilih **Ambil Nomor → SPK Mitra Rutin** untuk mengusulkan pekerjaan per bulan kontrak. Tim memasukkan kegiatan, periode kegiatan, jenis pekerjaan, tarif, jabatan dan target. PPK dapat menambah pekerjaan langsung dan menerbitkan nomor dari rekap lintas tim. Seluruh usulan aktif seorang mitra dalam satu bulan masuk ke satu SPK rutin. Hanya PPK yang menerbitkan SPK dan BAST rutin.
+
+Untuk nonrutin dan pengolahan dokumen berikutnya gunakan langkah berikut.
+
+1. Pilih SPK nonrutin di **Ambil Nomor**. Pilih paket yang sudah ada atau isi kegiatan dan periode baru. Tentukan tanggal pelaksanaan, cari mitra Kepka, lalu sesuaikan jabatan per kegiatan.
 2. Buka **Paket Kegiatan** untuk mengisi pekerjaan, tarif, dan target tiap SPK. Isi volume dapat ditempel dari Excel atau diimpor dari XLSX dengan kolom ID Sobat, email atau nama lengkap yang unik dan kolom sesuai nama pekerjaan.
 3. Pilih **Ambil nomor BAST** untuk SPK yang telah selesai. Isikan realisasi pada paket yang sama.
 4. Pilih **Lanjut ke Word** untuk memuat template resmi atau mengunggah DOCX. Sorot teks dalam satu paragraf dan tandai kolomnya. Periksa teks tetap dan tata letak di Word sebelum mencetak. Hasil gabungan berupa ZIP berisi satu DOCX per mitra.

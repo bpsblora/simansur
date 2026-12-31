@@ -217,6 +217,7 @@
       const res = await apiGet('initData');
       const data = res.data || {};
       masterSnapshot = data;
+      AppState.v2 = data.paket_version >= 2;
       AppState.paketReady = data.paket_ready === true;
 
       AppState.timList = Array.isArray(data.tim) ? data.tim : [];
@@ -555,7 +556,7 @@
 
     if (byId('loginPinInput').type === 'text') byId('togglePinVisibility').click();
     window.Paket?.init({
-      enabled: AppState.paketReady, team: tim.kode_tim, post: apiPost, get: apiGet,
+      enabled: AppState.paketReady, v2: AppState.v2, ppk: tim.paket_access?.ppk ?? tim.kode_tim==='TIM-05', team: tim.kode_tim, post: apiPost, get: apiGet,
       go: switchView, requestId: getRequestIdFor,
       issued(rows, year) {
         AppState.requestId = AppState.requestSig = null;
@@ -1161,6 +1162,7 @@
   }
 
   function updateLocalLivePreview() {
+    if (AppState.paketReady && byId('legacyForm')?.classList.contains('d-none')) return;
     const st = readFormatState();
     if (!st) return;
 
@@ -1953,8 +1955,10 @@
       setButtonLoading(button, true, '<span class="visually-hidden">Sinkronisasi</span>');
       try {
         const wasReady = AppState.paketReady;
+        const oldVersion = AppState.v2;
+        window.Paket?.refresh();
         const masterReady = await loadMasterData(true);
-        if (masterReady && wasReady !== AppState.paketReady) { location.reload(); return; }
+        if (masterReady && (wasReady !== AppState.paketReady || oldVersion !== AppState.v2)) { location.reload(); return; }
         const logsReady = await fetchLogsAndDashboard();
         const countersReady = await fetchCounters(currentFormYear(), true);
         if (!AppState.sessionTim) return;

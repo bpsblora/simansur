@@ -24,8 +24,107 @@ window.Paket = (() => {
     try { await fn(e); } catch(ex){ await error(ex); }
     finally { if(event==='click')el.disabled=false; }
   });
+  const roles=['Petugas Pendataan','Pengawas/Pemeriksa Lapangan','Petugas Pengolahan','Kortim','Koseka'];
+  const roleSelect=(value,attr)=>`<select class="form-select" required ${attr}>${option('','Pilih jabatan')+roles.map(x=>`<option ${value===x?'selected':''}>${x}</option>`).join('')}</select>`;
+  const indexes=new Map();
+  function directory(year){
+    if(!indexes.has(year))indexes.set(year,api('kepkaIndex',{year}).catch(e=>{indexes.delete(year);throw e;}));
+    return indexes.get(year);
+  }
+  let packPromise,expires=0;
+  function packsLoad(){
+    if(!packPromise||Date.now()>expires){
+      expires=Date.now()+60000;
+      packPromise=api('paketList').catch(e=>{packPromise=null;throw e;});
+    }
+    return packPromise;
+  }
+  function checkFields(box,fields){
+    let first;
+    box.querySelectorAll('.pk-invalid').forEach(el=>el.remove());
+    box.querySelectorAll('.is-invalid').forEach(el=>{el.classList.remove('is-invalid');el.removeAttribute('aria-invalid');});
+    for(const [el,message] of fields){
+      if(!message||!el)continue;
+      const label=document.createElement('span');label.className='pk-invalid text-danger d-block mt-1';label.setAttribute('role','alert');label.textContent=message;
+      el.after(label);el.classList.add('is-invalid');el.setAttribute('aria-invalid','true');
+      const clear=()=>{label.remove();el.classList.remove('is-invalid');el.removeAttribute('aria-invalid');};
+      el.addEventListener('input',clear,{once:true});first??=el;
+    }
+    if(first){first.scrollIntoView({block:'center'});first.focus({preventScroll:true});}
+    return !first;
+  }
+  const periods={Bulanan:['Bulan',12],Triwulanan:['Triwulan',4],Caturwulanan:['Subround / Caturwulan',3],Semesteran:['Semester',2],Tahunan:['Tahun',1],Khusus:['Khusus',0]};
+  function periodOptions(month){
+    const [label,n]=periods[$('pkFreq').value],el=$('pkRef');
+    el.parentElement.hidden=n<=1;
+    el.parentElement.firstChild.textContent=label;
+    el.innerHTML=Array.from({length:n},(_,i)=>{
+      const m=i*12/n+1;
+      return option(String(m).padStart(2,'0'),n===12?(i+1)+' · '+new Date(2026,i,1).toLocaleDateString('id-ID',{month:'long'}):label+' '+(i+1));
+    }).join('');
+    el.selectedIndex=Math.floor((month-1)*n/12);
+  }
+  function periodLabel(q){
+    if(q.period)return q.period;
+    if(q.freq==='Khusus')return q.start+' – '+q.end;
+    return (q.freq==='Tahunan'?'':$('pkRef').selectedOptions[0].text+' ')+q.start.slice(0,4);
+  }
+  function routinePanel(box){
+    const panel=$('rtPanel'),ppk=app.ppk;
+    let serial=0;
+    const refresh=async()=>{
+      const month=$('rtMonth').value,seq=++serial;
+      panel.innerHTML=loading;
+      if(!month){panel.innerHTML=hint('Pilih bulan kontrak.');return;}
+      try{
+        const data=await api('usulanList',{month});
+        if(!panel.isConnected||seq!==serial)return;
+        const groups=new Map();
+        data.rows.forEach(r=>{if(!groups.has(r.id))groups.set(r.id,[]);groups.get(r.id).push(r);});
+        const sets=[...groups.values()];
+        panel.innerHTML=`<div class="pk-bar"><b>${ppk?'Rekap lintas tim':'Usulan tim saya'} · ${sets.length} mitra</b>${btn('rtRefresh','Muat ulang')}</div>`+
+          (sets.length?`<div class="pk-scroll">${sets.map((g,i)=>`<article class="border-bottom py-2"><label class="pk-hit">${ppk&&!g[0].issued?`<input type="checkbox" data-group="${i}" checked>`:''}<span>${esc(g[0].person)} · ${esc(g[0].id)}<small>${g[0].issued?'SPK terbit':g.length+' pekerjaan'}</small></span></label>
+          ${g.map(r=>`<div class="pk-bar"><span>${esc(r.label)}<small>${esc(r.role)} · ${r.vol} × ${money(r.rate)} · ${date(r.start)} – ${date(r.end)}</small></span>${r.issued?'':`<button class="btn btn-light" data-cancel="${esc(r.uid)}">Tarik usulan</button>`}</div>`).join('')}</article>`).join('')}</div>`:hint('Belum ada usulan bulan ini. Isi pekerjaan dan pilih mitra di bawah.'))+
+          (ppk&&sets.some(g=>!g[0].issued)?`<div class="pk-grid">${input('rtDate','Tanggal SPK',today(),'type="date"')}${input('rtCode','Gabfas kontrak','','list="gabfasDatalist" placeholder="Contoh VS.300"')}</div>${btn('rtIssue','Tinjau SPK bulanan',true)}`:'');
+        act('rtRefresh',refresh);
+        panel.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=async()=>{
+          if(!confirm('Tarik usulan pekerjaan ini?'))return;
+          try{await api('usulanBatal',{month,uid:b.dataset.cancel});await refresh();}catch(e){error(e);}
+        });
+        if($('rtIssue'))act('rtIssue',async()=>{
+          const members=[...panel.querySelectorAll('[data-group]:checked')].map(c=>sets[c.dataset.group]).map(g=>({id:g[0].id,signature:g.map(r=>r.uid).join(',')}));
+          const kode_gabfas=$('rtCode').value.trim().toUpperCase(),tanggal_surat=$('rtDate').value;
+          if(!checkFields(panel,[[$('rtDate'),!tanggal_surat&&'Isi tanggal SPK.'],[$('rtCode'),!kode_gabfas&&'Isi kode Gabfas.'],[$('rtIssue'),(!members.length||members.length>200)&&'Pilih 1–200 mitra.']]))return;
+          const params={id_kategori:'KAT-01',kode_tim:app.team,tanggal_surat,kode_gabfas};
+          box.inert=true;
+          try{
+            const preview=(await app.get('previewNomor',params)).data;
+            if(!box.isConnected||!confirm(`Terbitkan ${members.length} SPK untuk ${month}? Setiap mitra mendapat satu SPK berisi seluruh usulan aktif. Perkiraan nomor pertama ${preview.preview_nomor}.`)||!discard())return;
+            const payload={action:'generateNomor',...params,paket:{month,members}};
+            payload.request_id=app.requestId(payload);
+            const rows=(await app.post(payload)).data;
+            current='';packPromise=null;nextDetail=rows[0].id_paket;app.go('paket');app.issued(rows,tanggal_surat.slice(0,4));
+          }finally{box.inert=false;}
+        });
+      }catch(e){if(panel.isConnected&&seq===serial){panel.innerHTML=hint(e.message)+btn('rtRetry','Coba lagi');act('rtRetry',refresh);}}
+    };
+    act('rtMonth',()=>{
+      const m=$('rtMonth').value;
+      if(m&&$('pkStart').value.slice(0,7)!==m){
+        $('pkStart').value=m+'-01';
+        $('pkEnd').value=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10);
+        $('pkStart').dispatchEvent(new Event('change'));
+      }
+      refresh();
+    },'change');refresh();return refresh;
+  }
+
   function init(config) {
     app=config;
+    if(app.enabled){
+      packsLoad().catch(()=>{});
+      if(app.v2)directory(today().slice(0,4)).catch(()=>{});
+    }
     $('paketNav').classList.toggle('d-none',!config.enabled);
   }
   function category(k,enter=false) {
@@ -46,41 +145,64 @@ window.Paket = (() => {
   function start(k,id=''){requested=id;current='';app.select(k);}
   async function register(box,k,id){
     const spk=['KAT-01','KAT-02'].includes(k), kind=spk?'SPK':'BAST';
-    box.innerHTML=loading;
-    const {packs}=await api('paketList');
-    if(!box.isConnected)return;
-    const own=packs.filter(p=>p.team===app.team && p[spk?'spk':'bast']===k && (spk||p.n>p.m));
+    const routine=app.v2&&k==='KAT-01';
+    if(app.v2&&k==='KAT-03'&&!app.ppk){box.innerHTML=hint('BAST rutin diterbitkan oleh PPK / Keuangan setelah pekerjaan selesai.');return;}
+    const own=[];
+    const loadPacks=async()=>{
+      const {packs}=await packsLoad();
+      own.push(...packs.filter(p=>(p.team===app.team||k==='KAT-03'&&app.ppk)&&p[spk?'spk':'bast']===k&&(spk||p.n>p.m)));
+    };
+    if(!spk){box.innerHTML=loading;await loadPacks();if(!box.isConnected)return;}
     if(!spk&&!own.length){
       box.innerHTML=panel('Pasangan SPK',hint('Belum ada SPK aktif yang menunggu BAST untuk jenis ini.')+btn('toSpk','Ambil nomor SPK'));
       act('toSpk',()=>start(k==='KAT-03'?'KAT-01':'KAT-02'));return;
     }
-    box.innerHTML=panel('2 · Kegiatan dan periode',`
+    box.innerHTML=(routine?panel('2 · Kontrak rutin bulanan',input('rtMonth','Bulan kontrak',today().slice(0,7),'type="month"')+hint('Satu SPK per mitra untuk semua tim pada bulan kontrak yang sama. Periode kegiatan di bawah dapat berbeda.')+'<div id="rtPanel"></div>'):'')+panel(routine?'3 · Tambah usulan pekerjaan':'2 · Kegiatan dan periode',`
       <div class="pk-grid">
-      ${select('pkActivity','Paket kegiatan',option('',spk?'+ Kegiatan atau periode baru':'Pilih paket SPK')+own.map(p=>option(p.id,title(p)+' · '+(p.n-p.m)+' tanpa BAST')).join(''))}
+      ${select('pkActivity','Paket kegiatan',option('',spk?'Buat paket baru':'Pilih paket SPK')+own.map(p=>option(p.id,title(p)+' · '+(p.n-p.m)+' tanpa BAST')).join(''))}
       ${input('pkDate','Tanggal '+kind,today(),'type="date" required')}
       ${input('pkCode','Kode Gabfas','','list="gabfasDatalist" required placeholder="Contoh VS.300"')}</div>
       <div class="pk-grid" id="pkNew">
-      ${input('pkName','Nama kegiatan','','maxlength="180" placeholder="Contoh Susenas"')}
-      ${select('pkFreq','Periode',['Bulanan','Triwulanan','Tahunan','Khusus'].map(x=>option(x,x)).join(''))}
-      ${input('pkRef','Bulan acuan',today().slice(0,7),'type="month"')}
+      ${input('pkName','Nama kegiatan','','maxlength="60" placeholder="Contoh Susenas"')}
+      ${select('pkFreq','Periode',Object.keys(periods).filter(x=>app.v2||!['Caturwulanan','Semesteran'].includes(x)).map(x=>option(x,({Triwulanan:'Triwulan',Semesteran:'Semester',Caturwulanan:'Subround / Caturwulan'})[x]||x)).join(''))}
+      ${select('pkRef','Bulan','')}
       ${input('pkStart','Mulai kegiatan',today(),'type="date"')}
       ${input('pkEnd','Selesai kegiatan',today(),'type="date"')}</div>
+      ${routine?`<div class="pk-grid">${input('rtJob','Jenis pekerjaan','','maxlength="48"')}${input('rtRate','Tarif satuan (Rp)','','type="number" min="0"')}</div>`:''}
       <div id="pkWhen"></div>
       <details><summary>Catatan dan penomoran sisipan</summary><div class="pk-grid">
       ${select('pkMode','Mode nomor',option('AUTO','Otomatis')+option('NORMAL','Normal')+option('SISIPAN','Sisipan manual'))}
       ${input('pkParent','Nomor induk','','type="number" min="1"')}
       ${input('pkNote','Keterangan','','maxlength="400"')}</div></details>`)+
-      panel(spk?'3 · Mitra Kepka':'3 · SPK yang belum memiliki BAST','<div id="pkMembers"></div>')+
-      `<div class="pk-bar pk-bottom"><strong id="pkCount" aria-live="polite"></strong>${btn('pkIssue','Tinjau nomor '+kind,true)}</div>`;
+      panel(routine?'4 · Mitra dan target':spk?'3 · Mitra Kepka':'3 · SPK yang belum memiliki BAST','<div id="pkMembers"></div>')+
+      `<div class="pk-bar pk-bottom"><strong id="pkCount" aria-live="polite"></strong>${btn('pkIssue',routine?(app.ppk?'Tambahkan ke rekap':'Kirim usulan ke PPK'):'Tinjau nomor '+kind,true)}</div>`;
     const val=id=>$(id).value.trim(), picked=new Map();
+    const reloadRoutine=routine?routinePanel(box):null;
+    if(routine){
+      $('pkActivity').closest('.pk-grid').hidden=true;
+      box.querySelector('details').hidden=true;
+    }else if(spk){
+      const activity=$('pkActivity');
+      activity.parentElement.hidden=true;
+      const note=document.createElement('small');
+      activity.parentElement.before(note);note.textContent='Paket baru · Memeriksa paket yang sudah ada…';
+      loadPacks().then(()=>{
+        if(!box.isConnected)return;
+        note.hidden=!!own.length;note.textContent='Paket pertama akan dibuat otomatis saat SPK terbit.';
+        activity.parentElement.hidden=!own.length;
+        own.forEach(p=>activity.add(new Option(title(p),p.id)));
+        if(id){activity.value=id;members();}
+      }).catch(e=>{note.textContent=e.message;});
+    }
     let manualReference=false;
+    periodOptions(+val('pkStart').slice(5,7));
     act('pkRef',()=>{manualReference=true;},'change');
-    act('pkFreq',()=>{$('pkRef').parentElement.hidden=['Khusus','Tahunan'].includes(val('pkFreq'));},'change');
+    act('pkFreq',()=>{manualReference=false;periodOptions(+val('pkStart').slice(5,7));},'change');
     let p, searchId=0, existing=[], offset=0, query='', timer;
-    const count=()=>{$('pkCount').textContent=picked.size+' mitra · '+picked.size+' '+kind;$('pkIssue').disabled=!picked.size||writing;};
+    const count=()=>{$('pkCount').textContent=picked.size+' mitra · '+picked.size+' '+(routine?'usulan':kind);$('pkIssue').disabled=writing;};
     const year=()=>p?.year||val('pkStart').slice(0,4);
     function selected(){
-      $('pkPicked').innerHTML=[...picked].map(([key,u],i)=>`<div class="pk-person"><span>${i+1}. ${esc(u.name)}<small>${esc(u.id)}</small></span><label>Jabatan di kegiatan<input class="form-control" value="${esc(u.role)}" maxlength="180" data-job="${esc(key)}"></label><button type="button" class="btn btn-light" data-remove="${esc(key)}" aria-label="Hapus ${esc(u.name)}"><i class="bi bi-x-lg"></i></button></div>`).join('')||hint('Cari lalu pilih mitra. Jabatan di sini hanya berlaku untuk kegiatan ini.');
+      $('pkPicked').innerHTML=[...picked].map(([key,u],i)=>`<div class="pk-person"><span>${i+1}. ${esc(u.name)}<small>${esc(u.id)}</small></span><label>Jabatan di kegiatan${roleSelect(u.role,`data-job="${esc(key)}"`)}${routine?`Target<input type="number" class="form-control" min="1" data-vol="${esc(key)}" value="${esc(u.vol??'')}">`:''}</label><button type="button" class="btn btn-light" data-remove="${esc(key)}" aria-label="Hapus ${esc(u.name)}"><i class="bi bi-x-lg"></i></button></div>`).join('')||hint('Cari lalu pilih mitra. Jabatan di sini hanya berlaku untuk kegiatan ini.');
       count();
     }
     async function search(from=0){
@@ -89,7 +211,11 @@ window.Paket = (() => {
       query=val('pkQuery');offset=from;
       $('pkHits').innerHTML=loading;
       try{
-        const {people,total}=await api('kepkaFind',{year:year(),query,offset});
+        let people,total;
+        if(app.v2&&!query.includes('@')){
+          const list=(await directory(year())).people.filter(u=>[u.name,u.id].some(x=>x.toLowerCase().includes(query.toLowerCase())));
+          people=list.slice(from,from+50);total=list.length;
+        }else ({people,total}=await api('kepkaFind',{year:year(),query,offset}));
         if(n!==searchId||!box.isConnected)return;
         $('pkHits').innerHTML=`<div class="pk-bar"><small>${total?from+1:0}–${from+people.length} dari ${total} mitra</small><div>${from?btn('pkPrev','Sebelumnya'):''} ${from+50<total?btn('pkNext','Berikutnya'):''}</div></div><div class="pk-scroll">${people.map((u,i)=>{
           const taken=existing.some(r=>r.person.id===u.id);
@@ -98,7 +224,7 @@ window.Paket = (() => {
         $('pkHits').onchange=e=>{
           const u=people[e.target.value];
           if(e.target.checked&&picked.size===200){e.target.checked=false;return error(Error('Maksimal 200 nomor per penerbitan.'));}
-          if(e.target.checked)picked.set(u.id,{...u,role:u.position});else picked.delete(u.id);
+          if(e.target.checked)picked.set(u.id,{...u,role:roles.includes(u.position)?u.position:""});else picked.delete(u.id);
           selected();
         };
         if($('pkPrev'))act('pkPrev',()=>search(from-50));
@@ -124,8 +250,8 @@ window.Paket = (() => {
       }
       if(spk){
         area.innerHTML=`<div class="pk-split"><div>${input('pkQuery','Cari nama, ID Sobat atau email','','type="search" autocomplete="off" placeholder="Kepka '+esc(year())+'"')}<div id="pkHits"></div></div><div><b>Mitra terpilih</b><div id="pkPicked" class="pk-scroll"></div></div></div>`;
-        act('pkQuery',()=>{clearTimeout(timer);++searchId;timer=setTimeout(()=>search(),400);},'input');
-        $('pkPicked').oninput=e=>{picked.get(e.target.dataset.job).role=e.target.value;};
+        act('pkQuery',()=>{clearTimeout(timer);++searchId;timer=setTimeout(()=>search(),app.v2&&!val('pkQuery').includes('@')?60:400);},'input');
+        $('pkPicked').oninput=e=>{const t=e.target;if(t.dataset.vol)picked.get(t.dataset.vol).vol=t.value;else picked.get(t.dataset.job).role=t.value;};
         $('pkPicked').onclick=e=>{
           const b=e.target.closest('[data-remove]');if(!b)return;
           picked.delete(b.dataset.remove);selected();search(offset);
@@ -148,35 +274,59 @@ window.Paket = (() => {
       }
     }
     let lastYear=year();
-    act('pkStart',()=>{if(!manualReference)$('pkRef').value=val('pkStart').slice(0,7);if(val('pkEnd')<val('pkStart'))$('pkEnd').value=val('pkStart');if(year()!==lastYear){lastYear=year();return members();}},'change');
+    act('pkStart',()=>{if(!manualReference)periodOptions(+val('pkStart').slice(5,7));if(val('pkEnd')<val('pkStart'))$('pkEnd').value=val('pkStart');if(year()!==lastYear){lastYear=year();return members();}},'change');
     act('pkActivity',members,'change');
     act('pkIssue',async()=>{
       if(writing)return;
-      const paket={members:[...picked.values()].map(u=>spk?{id:u.id,name:u.name,role:u.role}:u)};
+      const paket={members:[...picked.values()].map(u=>spk?{id:u.id,name:u.name,role:u.role,vol:Number(u.vol)}:u)};
       if(p)paket.id=p.id;
-      else Object.assign(paket,{name:val('pkName'),freq:val('pkFreq'),reference:$('pkRef').parentElement.hidden?undefined:val('pkRef'),start:val('pkStart'),end:val('pkEnd')});
+      else Object.assign(paket,{name:val('pkName'),freq:val('pkFreq'),reference:$('pkRef').parentElement.hidden?undefined:year()+'-'+val('pkRef'),start:val('pkStart'),end:val('pkEnd')});
       const info=p||paket;
-      if(!info.name||!info.start||info.start>info.end||!val('pkDate')||!val('pkCode'))throw Error('Lengkapi kegiatan, rentang tanggal dan kode Gabfas.');
-      if(paket.members.length>200||!paket.members.length||spk&&paket.members.some(m=>!m.role.trim()))throw Error('Pilih 1–200 mitra dan lengkapi jabatan.');
+      const errors=[];
+      const need=(id,msg)=>errors.push([$(id),!val(id)&&msg]);
+      if(!p&&spk){
+        need('pkName','Isi nama kegiatan.');need('pkStart','Isi tanggal mulai.');
+        errors.push([$('pkEnd'),(!info.end||info.end<info.start||info.end.slice(0,4)!==year())&&'Tanggal selesai harus dalam tahun yang sama dan tidak sebelum tanggal mulai.']);
+      }
+      if(!spk&&!p)need('pkActivity','Pilih paket SPK.');
+      if(routine){
+        errors.push([$('rtMonth'),(!val('rtMonth')||val('rtMonth').slice(0,4)!==year())&&'Pilih bulan kontrak dalam tahun kegiatan.']);need('rtJob','Isi jenis pekerjaan.');
+        errors.push([$('rtRate'),(!val('rtRate')||!$('rtRate').checkValidity())&&'Isi tarif satuan yang valid.']);
+      }else{
+        need('pkDate','Isi tanggal surat.');need('pkCode','Pilih kode Gabfas.');
+        if(val('pkMode')==='SISIPAN')need('pkParent','Isi nomor induk.');
+      }
+      errors.push([$('pkMembers'),(!picked.size||picked.size>200)&&'Pilih 1–200 mitra atau SPK.']);
+      box.querySelectorAll('[data-job],[data-vol]').forEach(el=>errors.push([el,(!el.value||!el.checkValidity())&&(el.dataset.vol?'Isi target minimal 1.':'Pilih jabatan.')]));
+      if(!checkFields(box,errors))return;
+      if(routine){
+        box.inert=true;
+        try{
+          const result=await api('usulanKirim',{...paket,month:val('rtMonth'),job:val('rtJob'),rate:Number(val('rtRate'))});
+          picked.clear();selected();search();reloadRoutine();
+          $('rtPanel').scrollIntoView({block:'center'});
+          Swal.fire({icon:'success',title:result.count+' usulan tersimpan',text:'PPK dapat meninjau rekap sebelum menerbitkan SPK.'});
+        }finally{box.inert=false;}
+        return;
+      }
       const payload={action:'generateNomor',paket,id_kategori:k,kode_tim:app.team,tanggal_surat:val('pkDate'),kode_gabfas:val('pkCode').toUpperCase(),mode_backdate:val('pkMode'),nomor_induk_sisipan:val('pkParent'),keterangan:val('pkNote')};
       writing=true;box.inert=true;
       try{
         const {paket:_,...params}=payload;delete params.action;delete params.keterangan;
         const preview=(await app.get('previewNomor',params)).data;
         if(!box.isConnected)return;
-        const ref=info.reference||info.start.slice(0,7);
-        const period=info.period||({Bulanan:new Date(ref+'-01T12:00:00').toLocaleDateString('id-ID',{month:'long',year:'numeric'}),Triwulanan:'Triwulan '+Math.ceil(Number(ref.slice(5))/3)+' '+ref.slice(0,4),Tahunan:ref.slice(0,4),Khusus:'Khusus'})[info.freq];
+        const period=periodLabel(info);
         const warning=spk?payload.tanggal_surat>=info.start:payload.tanggal_surat<info.end;
         const ok=await Swal.fire({title:`Terbitkan ${picked.size} ${kind}?`,text:`${info.name} · ${period}. Pelaksanaan ${date(info.start)} – ${date(info.end)}. Tanggal ${kind} ${date(payload.tanggal_surat)}. Perkiraan nomor pertama ${preview.preview_nomor}. ${warning?(spk?'SPK tidak mendahului kegiatan.':'Kegiatan belum selesai pada tanggal BAST.'):'Nomor akan dikunci di agenda.'}`,icon:warning?'warning':'question',showCancelButton:true,confirmButtonText:'Terbitkan nomor',cancelButtonText:'Kembali'});
         if(!ok.isConfirmed||!discard())return;
         payload.request_id=app.requestId(payload);
         const rows=(await app.post(payload)).data;
-        current='';nextDetail=rows?.[0]?.id_paket||'';
+        current='';packPromise=null;nextDetail=rows?.[0]?.id_paket||'';
         app.go('paket');app.issued(rows,payload.tanggal_surat.slice(0,4));
         Swal.fire({toast:true,position:'top-end',timer:3000,showConfirmButton:false,icon:'success',title:picked.size+' nomor terbit'});
       }finally{writing=false;box.inert=false;}
     });
-    if(id)$('pkActivity').value=id;
+    if(id&&!spk)$('pkActivity').value=id;
     await members();
   }
 
@@ -220,7 +370,8 @@ window.Paket = (() => {
   }
   function edit(data,kind='SPK'){
     const {p,rows,draft:d}=data, {items,jobs}=d, key=kind==='SPK'?'vol':'real';
-    const mine=p.team===app.team, left=rows.filter(r=>!r.bast);
+    const mine=p.spk==='KAT-01'&&app.v2?app.ppk:p.team===app.team, left=rows.filter(r=>!r.bast);
+    const taskList=rows.flatMap(r=>r.tasks||[]);
     if(!jobs.length)jobs.push({name:'',rate:0});
     const values=rows.map(r=>items[r.spk.id]??={role:r.role,vol:jobs.map(()=>0),real:jobs.map(()=>0)});
     const touch=()=>{dirty=true;$('pkState').textContent='Perubahan belum tersimpan';};
@@ -238,16 +389,17 @@ window.Paket = (() => {
       <div>${btn('pkSave','Simpan draf')} ${btn('pkDoc','Lanjut ke Word ›',true)}</div></div>`;
     $('pkKind').value=kind;
     act('pkBack',list);
+    if(app.v2&&p.spk==='KAT-01'&&mine)$('pkMore').hidden=true;
     if(mine)act('pkMore',()=>{if(discard())start(p.spk,p.id);});
     if(mine&&left.length)act('pkBast',()=>{if(discard())start(p.bast,p.id);});
     act('pkPpk',e=>{d.ppk=e.target.value;touch();},'input');
     act('pkKind',e=>edit(data,e.target.value),'change');
     function sum(i){$('pkSum'+i).textContent=money(values[i][key].reduce((n,v,j)=>n+v*jobs[j].rate,0));}
     function matrix(){
-      $('pkMatrix').innerHTML=`<table><thead><tr><th>Mitra</th><th>Jabatan kegiatan</th>${jobs.map((j,i)=>`<th>${esc(j.name||'Pekerjaan '+(i+1))}</th>`).join('')}<th>Honor</th></tr></thead>
+      $('pkMatrix').innerHTML=`<table><thead><tr><th>Mitra</th><th>Jabatan kegiatan</th>${jobs.map((j,i)=>`<th>${esc(p.jobs?'Pekerjaan '+(i+1):j.name||'Pekerjaan '+(i+1))}</th>`).join('')}<th>Honor</th></tr></thead>
         <tbody>${rows.map((r,i)=>`<tr><td>${esc(r.person.name)}<small>${esc(r.person.id)}${key==='real'&&!r.bast?' · Tanpa BAST':''}</small></td>
-        <td><input class="form-control" data-row="${i}" aria-label="Jabatan ${esc(r.person.name)}" value="${esc(values[i].role)}"></td>
-        ${jobs.map((j,c)=>`<td><input class="form-control" type="number" min="0" data-row="${i}" data-col="${c}" aria-label="${esc(j.name+' '+r.person.name)}" value="${values[i][key][c]}"></td>`).join('')}
+        <td>${p.jobs?esc(r.role):roleSelect(values[i].role,`data-row="${i}" aria-label="Jabatan ${esc(r.person.name)}"`)}</td>
+        ${jobs.map((j,c)=>`<td><input class="form-control" type="number" min="0" data-row="${i}" data-col="${c}" ${p.jobs&&!r.tasks.some(t=>t.i===c)?"disabled":""} aria-label="${esc(j.name+' '+r.person.name)}" value="${values[i][key][c]}"></td>`).join('')}
         <td id="pkSum${i}"></td></tr>`).join('')}</tbody></table>`;
       values.forEach((_,i)=>sum(i));
     }
@@ -275,6 +427,13 @@ window.Paket = (() => {
       });matrix();
     }
     draw();
+    if(p.jobs){
+      $('pkAddJob').hidden=true;
+      $('pkJobs').innerHTML=jobs.map((j,i)=>{
+        const task=taskList.find(t=>t.i===i);
+        return task?`<div class="pk-bar border-bottom pb-2"><span><b>${i+1}. ${esc(task.label)}</b><small>${esc(task.role)} · ${date(task.start)} – ${date(task.end)}</small></span><strong>${money(j.rate)}</strong></div>`:'';
+      }).join('');
+    }
     act('pkAddJob',()=>{
       if(jobs.length>=30)throw Error('Maksimal 30 pekerjaan.');
       jobs.push({name:'',rate:0});values.forEach(v=>{v.vol.push(0);v.real.push(0);});draw();touch();$('job'+(jobs.length-1)).focus();
@@ -286,6 +445,10 @@ window.Paket = (() => {
       await importVolume(f,rows,jobs,values,key);matrix();touch();
     },'change');
     async function save(){
+      if(!p.jobs&&!checkFields(root,[
+        ...[...root.querySelectorAll('select[data-row]')].map(el=>[el,!el.value&&'Pilih jabatan.']),
+        ...jobs.flatMap((j,i)=>[[ $('job'+i),!j.name.trim()&&'Isi nama pekerjaan.'],[$('rate'+i),(!Number.isSafeInteger(j.rate)||j.rate<0)&&'Isi tarif yang valid.']])
+      ]))return false;
       if(!rows.length)throw Error('Paket belum memiliki SPK aktif.');
       root.inert=true;
       try{
@@ -296,7 +459,7 @@ window.Paket = (() => {
     act('pkSave',save);
     act('pkDoc',async()=>{
       if(kind==='BAST'&&!rows.some(r=>r.bast))throw Error('Ambil nomor BAST terlebih dahulu.');
-      if(dirty||!d.version)await save();
+      if((dirty||!d.version)&&await save()===false)return;
       documents(data,kind);
     });
   }
@@ -355,8 +518,17 @@ window.Paket = (() => {
       const map={spk:r.spk.number,tglspk:date(r.spk.date),nama:u.name,alamat:u.address,pekerjaan:u.work,jabatan:v.role,sobat:u.id,email:u.email,ppk:d.ppk,kegiatan:p.name,periode:p.period,mulai:date(p.start),akhir:date(p.end),instansi:'BPS Kabupaten Blora'};
       map.pembuka_spk=written(r.spk.date,true);map.terbilang_spk=written(r.spk.date);
       if(kind==='BAST'){map.pembuka_bast=written(r.bast.date,true);map.bast=r.bast.number;map.tglbast=date(r.bast.date);}
+      if(r.tasks?.length)map.kegiatan=[...new Set(r.tasks.map(t=>t.name+' · '+t.period))].join(', ');
+      for(const task of r.tasks||[]){
+        const raw=MergeWord.key(task.job);
+        if(r.tasks.filter(t=>MergeWord.key(t.job)===raw).length===1){
+          map['volume_'+raw]=v[key][task.i];
+          map['tarif_'+raw]=money(task.rate);
+          map['rupiah_'+raw]=money(task.rate)+',00 ('+words(task.rate).replace(/\b\w/g,c=>c.toUpperCase())+' Rupiah)';
+        }
+      }
       map.total=money(v[key].reduce((n,q,i)=>n+q*d.jobs[i].rate,0));
-      map.rincian=d.jobs.map((j,i)=>v[key][i]?j.name+' '+v[key][i]+' × '+money(j.rate):'').filter(Boolean).join(', ');
+      map.rincian=d.jobs.map((j,i)=>v[key][i]?(p.jobs?j.name.split(' · ').slice(0,-1).join(' · '):j.name)+' '+v[key][i]+' × '+money(j.rate):'').filter(Boolean).join(', ');
       keys.forEach((k,i)=>{
         const raw=k.slice(7);map[k]=v[key][i];map['tarif_'+raw]=money(d.jobs[i].rate);
         map['rupiah_'+raw]=money(d.jobs[i].rate)+',00 ('+words(d.jobs[i].rate).replace(/\b\w/g,c=>c.toUpperCase())+' Rupiah)';
@@ -472,5 +644,5 @@ window.Paket = (() => {
       }finally{root.inert=false;writing=false;}
     }
   }
-  return {init,category,open,clear:()=>{dirty=writing=false;form.replaceChildren();root.replaceChildren();}};
+  return {init,category,open,refresh:()=>{indexes.clear();packPromise=null;current='';},clear:()=>{dirty=writing=false;indexes.clear();packPromise=null;form.replaceChildren();root.replaceChildren();}};
 })();
