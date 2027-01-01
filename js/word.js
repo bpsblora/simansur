@@ -61,6 +61,49 @@ window.MergeWord=(()=>{
     }
     if(nodes(doc,'instrText').some(t=>/MERGEFIELD/i.test(t.textContent)))throw Error('Ada field bertingkat. Ubah menjadi teks {{nama}} di Word.');
   }
+  // A4 dengan margin 1,27 cm. Word mengulang judul tabel pada halaman berikutnya.
+  function workTable(doc,grid){
+    const table=doc.createElementNS(NS,'w:tbl');
+    function add(parent,tag,attrs={}){
+      const el=doc.createElementNS(NS,'w:'+tag);
+      for(const [key,value] of Object.entries(attrs))el.setAttributeNS(NS,'w:'+key,String(value));
+      parent.appendChild(el);return el;
+    }
+    const widths=grid[0].length===4?[3060,2820,1650,2930]:[4330,3910,2220];
+    const props=add(table,'tblPr');
+    add(props,'tblW',{w:5000,type:'pct'});
+    const borders=add(props,'tblBorders');
+    for(const side of ['top','left','bottom','right','insideH','insideV'])
+      add(borders,side,{val:'single',sz:4,color:'707070'});
+    add(props,'tblLayout',{type:'fixed'});
+    const columns=add(table,'tblGrid');
+    widths.forEach(w=>add(columns,'gridCol',{w}));
+    grid.forEach((row,i)=>{
+      const tr=add(table,'tr'),prop=add(tr,'trPr');
+      add(prop,'cantSplit');
+      if(!i)add(prop,'tblHeader');
+      row.forEach((value,j)=>{
+        const cell=add(tr,'tc'),cp=add(cell,'tcPr');
+        add(cp,'tcW',{type:'dxa',w:widths[j]});
+        if(!i)add(cp,'shd',{fill:'EEEEEE'});
+        add(cp,'vAlign',{val:'center'});
+        const p=add(cell,'p'),pr=add(p,'pPr');
+        if(!i)add(pr,'keepNext');
+        add(pr,'spacing',{before:40,after:40,line:240,lineRule:'auto'});
+        add(pr,'jc',{val:!i||j===2?'center':'left'});
+        value.split('\n').forEach((line,k)=>{
+          const run=add(p,'r'),style=add(run,'rPr');
+          add(style,'rFonts',{ascii:'Times New Roman',hAnsi:'Times New Roman'});
+          if(!i)add(style,'b');
+          add(style,'sz',{val:k?18:20});
+          if(k)add(run,'br');
+          add(run,'t').textContent=line;
+        });
+      });
+    });
+    return table;
+  }
+
   function read(bytes,kind){
     if(bytes.length>10e6)throw Error('Batas ukuran DOCX 10 MB.');
     let size=0;
@@ -104,9 +147,13 @@ window.MergeWord=(()=>{
         replace(p,a,b,field(k));
       },
       undo(){if(history.length)doc=xml(history.pop());},
-      bytes(values){
+      bytes(values,grid){
         const out=doc.cloneNode(true);
         if(values)for(const p of paragraphs(out)){
+          if(grid&&text(p).trim()==='{{tabel_pekerjaan}}'&&p.parentNode.localName==='body'){
+            p.replaceWith(workTable(out,grid));
+            continue;
+          }
           for(const m of tokens(text(p)).reverse()){
             const v=values[m[1]];
             if(!Object.hasOwn(values,m[1])||v==null||v==='')throw Error('Isi atau petakan kembali '+m[0]+'.');

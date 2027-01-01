@@ -557,7 +557,7 @@
 
     if (byId('loginPinInput').type === 'text') byId('togglePinVisibility').click();
     window.Paket?.init({
-      editor: !!tim.paket_access?.editor, enabled: AppState.paketReady, v2: AppState.v2, ppk: tim.paket_access?.ppk ?? tim.kode_tim==='TIM-05', team: tim.kode_tim, post: apiPost, get: apiGet,
+      teams: AppState.timList, editor: !!tim.paket_access?.editor, enabled: AppState.paketReady, v2: AppState.v2, ppk: tim.paket_access?.ppk ?? tim.kode_tim==='TIM-05', team: tim.kode_tim, post: apiPost, get: apiGet,
       go: switchView, requestId: getRequestIdFor,
       issued(rows, year) {
         AppState.requestId = AppState.requestSig = null;

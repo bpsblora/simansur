@@ -459,7 +459,7 @@ window.Paket = (() => {
           for(const k of ['vol','real'])if(!Array.isArray(v[k])||v[k].length!==d.jobs.length||v[k].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('Periksa volume dalam proyek.');
           items[r.spk.id]={role:data.p.jobs?r.role:v.role,vol:v.vol,real:v.real,extra:v.extra};
         }
-        data.draft={...data.draft,items,jobs:d.jobs,extra:(d.extra||[]).filter(k=>/^extra_[a-z0-9_]+$/.test(k)),ppk:String(d.ppk||'')};
+        data.draft={...data.draft,items,jobs:d.jobs,units:d.jobs.map((_,i)=>String(d.units?.[i]??'unit').slice(0,32)),extra:(d.extra||[]).filter(k=>/^extra_[a-z0-9_]+$/.test(k)),ppk:String(d.ppk||'')};
         for(const k of ['SPK','BAST'])if(q.templates?.[k]){
           MergeWord.read(Uint8Array.from(atob(q.templates[k]),c=>c.charCodeAt(0)),k);
           data.templates[k]=q.templates[k];
@@ -518,6 +518,9 @@ window.Paket = (() => {
   }
   function edit(data,kind='SPK'){
     const {p,rows,draft:d}=data, {items,jobs}=d, key=kind==='SPK'?'vol':'real';
+    d.units??=[];
+    const unitInput=i=>input('unit'+i,'Satuan',d.units[i]??='unit','maxlength="32" placeholder="Contoh dokumen"');
+    const bindUnit=i=>act('unit'+i,e=>{d.units[i]=e.target.value;touch();},'input');
     const taskList=rows.flatMap(r=>r.tasks||[]);
     if(!jobs.length)jobs.push({name:'',rate:0});
     const values=rows.map(r=>items[r.spk.id]??={role:r.role,vol:jobs.map(()=>0),real:jobs.map(()=>0)});
@@ -525,7 +528,7 @@ window.Paket = (() => {
     root.innerHTML=header(p,rows)+
       panel('Nomor dan mitra',`<div class="pk-bar"><strong>${rows.length} penerima dipilih</strong>${btn('pkSelectionEdit','Ubah pilihan')}</div>`)+
       panel('1 · Rincian pekerjaan',`${input('pkPpk','Nama PPK',d.ppk,'maxlength="150"')}
-        <div id="pkJobs"></div>${btn('pkAddJob','+ Jenis pekerjaan')}
+        <p class="mt-2">Sesuaikan satuan tiap pekerjaan, misalnya dokumen atau rumah tangga. Satuan digunakan pada target, tarif, dan realisasi.</p><div id="pkJobs"></div>${btn('pkAddJob','+ Jenis pekerjaan')}
         <div class="pk-bar mt-4">${select('pkKind','Isian volume',option('SPK','SPK · Target')+option('BAST','BAST · Realisasi'))}
         <div>${key==='real'?btn('pkCopy','Salin target'):''} ${btn('pkExcel','Impor volume Excel')}<input type="file" id="pkRecipient" accept=".xlsx" hidden></div></div>
         <p>Isi volume atau tempel sel dari Excel. Gunakan 0 untuk pekerjaan yang tidak ditugaskan. Nomor dan identitas mengikuti agenda.</p>
@@ -561,21 +564,23 @@ window.Paket = (() => {
       grid.forEach((r,i)=>r.forEach((v,j)=>values[+row+i][key][+col+j]=v));matrix();touch();
     };
     function draw(){
-      $('pkJobs').innerHTML=jobs.map((j,i)=>`<div class="pk-person">${input('job'+i,'Pekerjaan '+(i+1),j.name,'maxlength="120"')}${input('rate'+i,'Tarif satuan (Rp)',j.rate,'type="number" min="0"')}${jobs.length>1?btn('del'+i,'Hapus'):''}</div>`).join('');
+      $('pkJobs').innerHTML=jobs.map((j,i)=>`<div class="pk-grid">${input('job'+i,'Pekerjaan '+(i+1),j.name,'maxlength="120"')}${input('rate'+i,'Tarif satuan (Rp)',j.rate,'type="number" min="0"')}${unitInput(i)}${jobs.length>1?btn('del'+i,'Hapus'):''}</div>`).join('');
       jobs.forEach((j,i)=>{
+        bindUnit(i);
         act('job'+i,e=>{j.name=e.target.value;touch();},'input');
         act('job'+i,matrix,'change');
         act('rate'+i,e=>{j.rate=e.target.valueAsNumber;values.forEach((_,i)=>sum(i));touch();},'input');
-        if(jobs.length>1)act('del'+i,()=>{if(confirm('Hapus pekerjaan ini beserta target dan realisasinya?')){jobs.splice(i,1);Object.values(items).forEach(v=>{v.vol.splice(i,1);v.real.splice(i,1);});draw();touch();}});
+        if(jobs.length>1)act('del'+i,()=>{if(confirm('Hapus pekerjaan ini beserta target dan realisasinya?')){jobs.splice(i,1);d.units.splice(i,1);Object.values(items).forEach(v=>{v.vol.splice(i,1);v.real.splice(i,1);});draw();touch();}});
       });matrix();
     }
-    draw();
+    if(!p.jobs)draw();
     if(p.jobs){
       $('pkAddJob').hidden=true;
       $('pkJobs').innerHTML=jobs.map((j,i)=>{
         const task=taskList.find(t=>t.i===i);
-        return task?`<div class="pk-bar border-bottom pb-2"><span><b>${i+1}. ${esc(task.label)}</b><small>${esc(task.role)} · ${date(task.start)} – ${date(task.end)}</small></span><strong>${money(j.rate)}</strong></div>`:'';
+        return task?`<div class="pk-bar border-bottom pb-2"><span><b>${i+1}. ${esc(task.label)}</b><small>${esc(task.role)} · ${date(task.start)} – ${date(task.end)}</small></span><strong>${money(j.rate)}</strong>${unitInput(i)}</div>`:'';
       }).join('');
+      jobs.forEach((_,i)=>{if($('unit'+i))bindUnit(i);});matrix();
     }
     act('pkAddJob',()=>{
       if(jobs.length>=30)throw Error('Maksimal 30 pekerjaan.');
@@ -588,6 +593,7 @@ window.Paket = (() => {
       await importVolume(f,rows,jobs,values,key);matrix();touch();
     },'change');
     function validate(){
+      if(!checkFields(root,jobs.flatMap((_,i)=>$('unit'+i)?[[$('unit'+i),!d.units[i].trim()&&'Isi satuan pekerjaan.']]:[])))return false;
       if(!p.jobs&&!checkFields(root,[
         ...[...root.querySelectorAll('select[data-row]')].map(el=>[el,!el.value&&'Pilih jabatan.']),
         ...jobs.flatMap((j,i)=>[[ $('job'+i),!j.name.trim()&&'Isi nama pekerjaan.'],[$('rate'+i),(!Number.isSafeInteger(j.rate)||j.rate<0)&&'Isi tarif yang valid.']])
@@ -649,10 +655,45 @@ window.Paket = (() => {
     const long=words(day.getDate())+' '+fmt({month:'long'})+' tahun '+words(day.getFullYear());
     return full?fmt({weekday:'long'})+', tanggal '+long+' ('+date(s)+')':long;
   }
+  // Satu baris per penugasan mitra. Indeks tugas mengacu ke kolom paket, bukan urutan usulan.
+  function assignmentFields(p,r,d,kind){
+    const item=d.items[r.spk.id],spk=kind==='SPK';
+    const tasks=r.tasks?.length?r.tasks:d.jobs.flatMap((j,i)=>
+      item.vol[i]||(!spk&&item.real[i])?[{...p,name:p.name,job:j.name,rate:j.rate,i,role:item.role}]:[]);
+    const unique=arr=>[...new Set(arr)];
+    const join=a=>a.length<3?a.join(' dan '):a.slice(0,-1).join(', ')+', dan '+a.at(-1);
+    const activity=t=>t.name+' '+(t.freq==='Khusus'?date(t.start)+'–'+date(t.end):t.period);
+    const activities=unique(tasks.map(activity)),roles=unique(tasks.map(t=>t.role));
+    const many=activities.length>1;
+    const heading=many?activities.length+' kegiatan periode kontrak '+p.period:activities[0]||'';
+    const label=roles.length>1?'Mitra Statistik':roles[0]||'';
+    const lines=tasks.map(t=>{
+      const unit=d.units?.[t.i]?.trim()||'unit';
+      const amount=(spk?item.vol:item.real)[t.i];
+      const team=app.teams?.find(x=>x.kode_tim===t.team)?.nama_tim||t.team;
+      return [activity(t)+'\n'+team,t.job.trim()+'\n'+t.role,amount.toLocaleString('id-ID')+' '+unit,
+        ...(spk?[money(t.rate)+',00 per '+unit+'\n('+words(t.rate)+' rupiah)']:[])];
+    });
+    const grid=[['Kegiatan dan tim','Pekerjaan dan jabatan',spk?'Target':'Realisasi',...(spk?['Tarif satuan']:[])],...lines];
+    const summary=activities.length>4?activities.length+' kegiatan yang dirinci dalam tabel pekerjaan':join(activities);
+    const jobs=unique(tasks.map(t=>t.job.trim()));
+    return {
+      judul_jabatan:label.toUpperCase(),judul_kegiatan:heading.toUpperCase(),
+      daftar_kegiatan:summary,acuan_kegiatan:many?'masing-masing kegiatan':summary,
+      jenis_pekerjaan:jobs.length>3?'pekerjaan yang ditugaskan':join(jobs),
+      peran_mitra:roles.length>1?'Mitra Statistik dengan jabatan sesuai rincian pekerjaan':label,
+      peran_ttd:label,
+      tabel_pekerjaan:lines.length?grid.map(row=>row.map(v=>v.replaceAll('\n',' · ')).join(' | ')).join('\n'):'',
+      [gridKey]:grid
+    };
+  }
+
+  const gridKey=Symbol("tabel");
   function documents(data,kind){
     const {p,rows,draft:d,access}=data;
     const targets=rows.filter(r=>kind==='SPK'||r.bast), key=kind==='SPK'?'vol':'real';
     const fields={spk:'Nomor SPK',tglspk:'Tanggal SPK',nama:'Nama lengkap',alamat:'Alamat detail',pekerjaan:'Pekerjaan asal',jabatan:'Jabatan kegiatan',sobat:'ID Sobat',email:'Email',ppk:'Nama PPK',kegiatan:'Nama kegiatan',periode:'Periode',mulai:'Mulai kegiatan',akhir:'Selesai kegiatan',rincian:'Rincian pekerjaan',total:'Total honor',instansi:'Instansi'};
+    Object.assign(fields,{judul_jabatan:'Jabatan di judul',judul_kegiatan:'Judul kegiatan dan periode',daftar_kegiatan:'Daftar kegiatan dan periode',acuan_kegiatan:'Acuan kegiatan',jenis_pekerjaan:'Jenis pekerjaan',peran_mitra:'Jabatan dalam perjanjian',peran_ttd:'Jabatan penanda tangan',tabel_pekerjaan:'Tabel pekerjaan · satu paragraf penuh'});
     fields.pembuka_spk='Hari dan tanggal SPK lengkap';
     fields.terbilang_spk='Tanggal SPK terbilang';
     if(kind==='BAST')Object.assign(fields,{pembuka_bast:'Hari dan tanggal BAST lengkap',bast:'Nomor BAST',tglbast:'Tanggal BAST'});
@@ -683,7 +724,7 @@ window.Paket = (() => {
         if(!Object.hasOwn(fields,raw)&&!Object.hasOwn(map,raw))map[raw]=v[key][i];
       });
       for(const k of d.extra)map[k]=v.extra?.[k]||'';
-      return map;
+      return Object.assign(map,assignmentFields(p,r,d,kind));
     };
     root.innerHTML=(p?header(p,rows):btn('pkBack','‹ Semua paket'))+
       panel((p?'2 · Template Word ':'Template resmi · ')+kind,`
@@ -731,7 +772,8 @@ window.Paket = (() => {
     function preview(){
       if(!doc||!p)return;
       const v=vals(targets[+$('pkPerson').value]);
-      $('pkPreview').innerHTML=doc.lines().filter(Boolean).map(s=>'<p>'+esc(s).replace(/\{\{([^{}]+)\}\}/g,(a,k)=>Object.hasOwn(v,k)&&v[k]!==''&&v[k]!=null?'<mark>'+esc(v[k])+'</mark>':'<mark class="pk-missing">'+a+'</mark>')+'</p>').join('');
+      $('pkPreview').innerHTML=doc.lines().filter(Boolean).map(s=>s.trim()==='{{tabel_pekerjaan}}'&&v.tabel_pekerjaan?
+        '<div class="pk-scroll"><table>'+v[gridKey].map((row,i)=>'<tr>'+row.map(cell=>i?'<td>'+esc(cell)+'</td>':'<th>'+esc(cell)+'</th>').join('')+'</tr>').join('')+'</table></div>':'<p>'+esc(s).replace(/\{\{([^{}]+)\}\}/g,(a,k)=>Object.hasOwn(v,k)&&v[k]!==''&&v[k]!=null?'<mark>'+esc(v[k])+'</mark>':'<mark class="pk-missing">'+a+'</mark>')+'</p>').join('');
     }
     function draw(){
       selection=null;
@@ -794,8 +836,11 @@ window.Paket = (() => {
       for(const k of ['nama',kind.toLowerCase()])if(!tags.includes(k))throw Error('Tandai '+fields[k]+' di template sebelum mengunduh.');
       for(const r of batch){
         const v=vals(r),missing=tags.find(k=>!Object.hasOwn(v,k)||v[k]==null||v[k]==='');
+        if(tags.includes('tabel_pekerjaan')&&!v.tabel_pekerjaan)throw Error(r.person.name+' · Isi volume pekerjaan sebelum mengunduh.');
         if(missing)throw Error(r.person.name+' · Isi atau petakan kembali {{'+missing+'}}.');
       }
+      if(kind==='BAST'&&tags.includes('tabel_pekerjaan')&&batch.some(r=>!d.items[r.spk.id].real.some(Boolean))&&
+        !confirm('Ada BAST dengan seluruh realisasi 0. Tetap buat dokumen dengan volume nol?'))return;
       if(!confirm('Sudah memeriksa tanggal, kegiatan, jabatan, volume dan tarif pada dokumen '+kind+'?'))return;
       root.inert=true;writing=true;
       try{
@@ -809,7 +854,7 @@ window.Paket = (() => {
         for(const [i,r] of batch.entries()){
           status('Menyiapkan '+(i+1)+' dari '+batch.length+' dokumen…');
           await new Promise(ok=>setTimeout(ok,0));
-          const bytes=doc.bytes(vals(r));
+          const v=vals(r),bytes=doc.bytes(v,v[gridKey]);
           const name=kind+'-'+String(i+1).padStart(3,'0')+'-'+r.person.name.replace(/[^\p{L}\p{N} ._-]/gu,'_')+'.docx';
           if(zip){const entry=new fflate.ZipPassThrough(name);zip.add(entry);entry.push(bytes,true);}
           else MergeWord.download(bytes,name);
