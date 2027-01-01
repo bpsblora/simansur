@@ -545,6 +545,7 @@
   function enterAuthenticatedApp() {
     const tim = AppState.sessionTim;
     if (!tim) return;
+    tim.nama_tim = AppState.timList.find(t=>t.kode_tim===tim.kode_tim)?.nama_tim || tim.nama_tim;
 
     document.getElementById('loginOverlay').classList.add('d-none');
     document.getElementById('appShell').classList.remove('d-none');
@@ -556,12 +557,12 @@
 
     if (byId('loginPinInput').type === 'text') byId('togglePinVisibility').click();
     window.Paket?.init({
-      enabled: AppState.paketReady, v2: AppState.v2, ppk: tim.paket_access?.ppk ?? tim.kode_tim==='TIM-05', team: tim.kode_tim, post: apiPost, get: apiGet,
+      editor: !!tim.paket_access?.editor, enabled: AppState.paketReady, v2: AppState.v2, ppk: tim.paket_access?.ppk ?? tim.kode_tim==='TIM-05', team: tim.kode_tim, post: apiPost, get: apiGet,
       go: switchView, requestId: getRequestIdFor,
       issued(rows, year) {
         AppState.requestId = AppState.requestSig = null;
         AppState.lastGeneratedList = rows;
-        renderGeneratedResults(rows);
+        renderGeneratedResults([]);
         fetchLogsAndDashboard();
         fetchCounters(year, true);
       },
@@ -610,7 +611,10 @@
    * ==========================================================================
    */
   function switchView(viewName, push = true) {
-    if (viewName === 'paket' && !AppState.paketReady) viewName = 'dashboard';
+    if (['paket','usulan','kepka','template'].includes(viewName) && !AppState.paketReady) viewName = 'dashboard';
+    if (viewName === 'template' && !AppState.sessionTim?.paket_access?.editor) viewName = 'paket';
+    if (viewName === 'usulan') return window.Paket.usulan();
+    if (viewName === 'template' && !window.Paket.manage()) return;
     if (!Object.hasOwn(SIMANSUR_CONFIG.VIEW_META, viewName)) viewName = 'dashboard';
     if (push && location.hash !== '#' + viewName) history.pushState(null, '', '#' + viewName);
     AppState.activeView = viewName;
@@ -623,7 +627,7 @@
     });
 
     document.querySelectorAll('.view-section').forEach((sec) => {
-      sec.classList.toggle('d-none', sec.id !== `view-${viewName}`);
+      sec.classList.toggle('d-none', sec.id !== `view-${viewName==="template"?"paket":viewName}`);
     });
 
     byId('yearControl').hidden = !['dashboard', 'agenda'].includes(viewName);
@@ -635,6 +639,8 @@
     byId('pageTitle').focus({ preventScroll: true });
 
     if (viewName === 'paket') window.Paket?.open();
+    byId('refreshDataBtn').hidden = ['kepka','paket','template'].includes(viewName);
+    if (viewName === 'kepka') window.Paket?.showDirectory();
     if (viewName === 'generator') {
       window.Paket?.category(byId('genSelectedKategoriId').value, true);
       updateLocalLivePreview();
@@ -720,7 +726,7 @@
       byId('view-dashboard').setAttribute('aria-busy', 'false');
       byId('summaryScope').textContent = 'Data belum diperbarui';
       byId('syncError').hidden = false;
-      byId('syncError').textContent = 'Agenda gagal dimuat. Periksa koneksi lalu pilih Sinkronkan.';
+      byId('syncError').textContent = 'Agenda gagal dimuat. Periksa koneksi lalu pilih Muat ulang.';
       byId('recentSuratTableBody').replaceChildren();
       byId('agendaPagination').replaceChildren();
       byId('agendaShowingInfo').textContent = '';
@@ -925,7 +931,7 @@
       updateLocalLivePreview();
       return true;
     } catch (err) {
-      byId('livePreviewMeta').textContent = 'Nomor terakhir belum tersedia. Pilih Sinkronkan untuk mencoba lagi.';
+      byId('livePreviewMeta').textContent = 'Nomor terakhir belum tersedia. Pilih Muat ulang untuk mencoba lagi.';
       console.warn('Gagal memuat counter:', err.message);
     }
   }

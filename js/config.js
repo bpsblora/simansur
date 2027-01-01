@@ -27,7 +27,10 @@ const SIMANSUR_CONFIG = {
 
   VIEW_META: {
     dashboard: { title: 'Dashboard' },
-    paket: { title: 'Paket Kegiatan' },
+    paket: { title: 'Generator SPK & BAST' },
+    kepka: { title: 'Direktori Mitra Kepka' },
+    usulan: { title: 'Usulan Mitra Rutin' },
+    template: { title: 'Template Resmi' },
     generator: { title: 'Ambil Nomor' },
     agenda: { title: 'Buku Agenda' },
     kamus: { title: 'Kamus Gabfas' }

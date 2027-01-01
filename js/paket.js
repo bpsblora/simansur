@@ -99,11 +99,11 @@ window.Paket = (() => {
           box.inert=true;
           try{
             const preview=(await app.get('previewNomor',params)).data;
-            if(!box.isConnected||!confirm(`Terbitkan ${members.length} SPK untuk ${month}? Setiap mitra mendapat satu SPK berisi seluruh usulan aktif. Perkiraan nomor pertama ${preview.preview_nomor}.`)||!discard())return;
+            if(!box.isConnected||!confirm(`Terbitkan ${members.length} SPK untuk ${month}? Setiap mitra mendapat satu SPK berisi seluruh usulan aktif. Perkiraan nomor pertama ${preview.preview_nomor}.`) )return;
             const payload={action:'generateNomor',...params,paket:{month,members}};
             payload.request_id=app.requestId(payload);
             const rows=(await app.post(payload)).data;
-            current='';packPromise=null;nextDetail=rows[0].id_paket;app.go('paket');app.issued(rows,tanggal_surat.slice(0,4));
+            receipt(box,rows,tanggal_surat,'SPK');
           }finally{box.inert=false;}
         });
       }catch(e){if(panel.isConnected&&seq===serial){panel.innerHTML=hint(e.message)+btn('rtRetry','Coba lagi');act('rtRetry',refresh);}}
@@ -125,6 +125,7 @@ window.Paket = (() => {
       packsLoad().catch(()=>{});
       if(app.v2)directory(today().slice(0,4)).catch(()=>{});
     }
+    $('templateNav').classList.toggle('d-none',!app.editor);
     $('paketNav').classList.toggle('d-none',!config.enabled);
   }
   function category(k,enter=false) {
@@ -157,7 +158,7 @@ window.Paket = (() => {
       box.innerHTML=panel('Pasangan SPK',hint('Belum ada SPK aktif yang menunggu BAST untuk jenis ini.')+btn('toSpk','Ambil nomor SPK'));
       act('toSpk',()=>start(k==='KAT-03'?'KAT-01':'KAT-02'));return;
     }
-    box.innerHTML=(routine?panel('2 · Kontrak rutin bulanan',input('rtMonth','Bulan kontrak',today().slice(0,7),'type="month"')+hint('Satu SPK per mitra untuk semua tim pada bulan kontrak yang sama. Periode kegiatan di bawah dapat berbeda.')+'<div id="rtPanel"></div>'):'')+panel(routine?'3 · Tambah usulan pekerjaan':'2 · Kegiatan dan periode',`
+    box.innerHTML=(routine?panel('2 · Kontrak rutin bulanan',input('rtMonth','Bulan kontrak',today().slice(0,7),'type="month"')+hint('Tim mengusulkan pekerjaan di bawah. Tim Keuangan/PPK menerbitkan satu SPK per mitra untuk seluruh pekerjaan lintas tim pada bulan kontrak ini.')+'<div id="rtPanel"></div>'):'')+panel(routine?'3 · Tambah usulan pekerjaan':'2 · Kegiatan dan periode',`
       <div class="pk-grid">
       ${select('pkActivity','Paket kegiatan',option('',spk?'Buat paket baru':'Pilih paket SPK')+own.map(p=>option(p.id,title(p)+' · '+(p.n-p.m)+' tanpa BAST')).join(''))}
       ${input('pkDate','Tanggal '+kind,today(),'type="date" required')}
@@ -318,82 +319,224 @@ window.Paket = (() => {
         const period=periodLabel(info);
         const warning=spk?payload.tanggal_surat>=info.start:payload.tanggal_surat<info.end;
         const ok=await Swal.fire({title:`Terbitkan ${picked.size} ${kind}?`,text:`${info.name} · ${period}. Pelaksanaan ${date(info.start)} – ${date(info.end)}. Tanggal ${kind} ${date(payload.tanggal_surat)}. Perkiraan nomor pertama ${preview.preview_nomor}. ${warning?(spk?'SPK tidak mendahului kegiatan.':'Kegiatan belum selesai pada tanggal BAST.'):'Nomor akan dikunci di agenda.'}`,icon:warning?'warning':'question',showCancelButton:true,confirmButtonText:'Terbitkan nomor',cancelButtonText:'Kembali'});
-        if(!ok.isConfirmed||!discard())return;
+        if(!ok.isConfirmed )return;
         payload.request_id=app.requestId(payload);
         const rows=(await app.post(payload)).data;
-        current='';packPromise=null;nextDetail=rows?.[0]?.id_paket||'';
-        app.go('paket');app.issued(rows,payload.tanggal_surat.slice(0,4));
-        Swal.fire({toast:true,position:'top-end',timer:3000,showConfirmButton:false,icon:'success',title:picked.size+' nomor terbit'});
+        receipt(box,rows,payload.tanggal_surat,kind);
       }finally{writing=false;box.inert=false;}
     });
-    if(id&&!spk)$('pkActivity').value=id;
+    if(!spk&&(id||own.length===1))$('pkActivity').value=id||own[0].id;
     await members();
   }
 
   const money=n=>'Rp'+n.toLocaleString('id-ID');
   const norm=s=>String(s??'').toLowerCase().trim().replace(/[_\s]+/g,' ');
-  function open(){
-    if(nextDetail){const id=nextDetail;nextDetail='';detail(id);}
-    else if(!dirty)list();
+  function receipt(box,rows,day,kind){
+    current='';packPromise=null;
+    app.issued(rows,day.slice(0,4));
+    if(!box.isConnected)return;
+    box.innerHTML=panel('Nomor '+kind+' berhasil terbit',`
+      <p>${rows.length} nomor sudah tercatat di Buku Agenda. Anda bisa selesai di sini atau membuat dokumen kapan saja.</p>
+      <div class="pk-scroll"><table><thead><tr><th>Nomor ${kind}</th><th>Mitra</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr><td>${esc(r.nomor_surat_lengkap)}</td><td>${esc(r.penerima_mitra)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="pk-bar mt-3"><div>${btn('pkClip','Salin nomor')} ${btn('pkSheet','Unduh Excel')}</div>
+      <div>${btn('pkOptional','Buat dokumen')} ${btn('pkDone','Selesai',true)}</div></div>`);
+    act('pkDone',()=>app.go('agenda'));
+    act('pkClip',async()=>{await navigator.clipboard.writeText(rows.map(r=>r.nomor_surat_lengkap).join('\n'));$('pkClip').textContent='Tersalin';});
+    act('pkSheet',async()=>{
+      await excel();
+      const book=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Nomor '+kind,'Nama Lengkap','Tanggal'],...rows.map(r=>[r.nomor_surat_lengkap,r.penerima_mitra,day])]),kind);
+      XLSX.writeFile(book,kind+'-'+day+'.xlsx');
+    });
+    act('pkOptional',()=>{
+      if(!discard())return;
+      nextDetail={id:rows[0].id_paket,kind,numbers:rows.map(r=>r.nomor_surat_lengkap)};
+      app.go('paket');
+    });
+    $('pkDone').focus();
   }
+  function open(){
+    if(nextDetail){const q=nextDetail;nextDetail='';detail(q.id,q);}
+    else if(!dirty||$('pkChange'))list();
+  }
+  function showDirectory(){
+    const host=$('view-kepka');
+    host.innerHTML=panel('Daftar mitra aktif',`<div class="pk-bar"><p>Cari berdasarkan nama atau ID Sobat. Daftar mengikuti hasil ekspor Kepka per tahun.</p>
+      ${app.editor?btn('syncNow','Sinkronkan dari Drive',true):''}</div>
+      ${app.editor?hint('Folder Kepka diperiksa setiap jam. Sinkronisasi manual memeriksa Excel terbaru tiap tahun dengan nama YYYY_3316_exportmitrakepka….xlsx.'):''}
+      <div role="status" id="syncResult"></div>
+      <div class="pk-grid">${input('dirYear','Tahun',today().slice(0,4),'type="number" min="2000" max="2099"')}${input('dirFind','Nama atau ID Sobat','','type="search"')}</div>
+      <p id="dirCount" role="status"></p><div class="pk-scroll" id="dirRows"></div>`);
+    const table=$('dirRows'),count=$('dirCount'),notice=$('syncResult');
+    let people=[],seq=0;
+    function render(){
+      const q=norm($('dirFind').value),filtered=people.filter(u=>norm(u.name+' '+u.id).includes(q));
+      count.textContent=filtered.length+' dari '+people.length+' mitra';
+      table.innerHTML='<table><thead><tr><th>Nama</th><th>ID Sobat</th><th>Jabatan Kepka</th></tr></thead><tbody>'+filtered.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.id)}</td><td>${esc(u.position)}</td></tr>`).join('')+'</tbody></table>';
+    }
+    async function refresh(){
+      const year=$('dirYear').value,n=++seq;
+      people=[];table.innerHTML=loading;count.textContent='';
+      try{
+        if(!/^20\d\d$/.test(year))throw Error('Masukkan empat angka tahun.');
+        const data=await directory(year);
+        if(n!==seq||!table.isConnected)return;
+        people=data.people;render();
+      }catch(e){if(n===seq)table.innerHTML=hint(e.message);}
+    }
+    act('dirYear',refresh,'change');act('dirFind',render,'input');refresh();
+    if(app.editor)act('syncNow',async()=>{
+      notice.innerHTML=loading;
+      try{
+        const {results}=await api('kepkaSync');
+        notice.innerHTML=hint(results.map(r=>r.year+' · '+r.count+' mitra '+(r.updated?'diperbarui':'sudah mutakhir')).join('  |  '));
+      }catch(e){notice.innerHTML=hint('Pemeriksaan belum selesai. '+e.message);}
+      finally{
+        indexes.clear();current='';
+        if(table.isConnected)await refresh();
+      }
+    });
+  }
+
   function discard(){if(dirty&&!confirm('Tinggalkan perubahan yang belum disimpan?'))return false;dirty=false;return true;}
   window.addEventListener('beforeunload',e=>{if(dirty||writing){e.preventDefault();e.returnValue=true;}});
   async function list(){
     if(!discard())return;
-    root.innerHTML=loading;
+    root.innerHTML=loading;const marker=root.firstChild;
     try {
-      const {packs,access}=await api('paketList');
-      root.innerHTML=panel(access.ppk?'Semua paket · PPK':'Paket tim saya',`
-        <div class="pk-bar">${input('pkFilter','Cari kegiatan, periode atau tim','','type="search"')}
-        <div>${access.editor?btn('pkManage','Template resmi'):''} ${btn('pkFirst','+ Ambil nomor SPK',true)}</div></div>
+      const {packs}=await api('paketList');
+      if(!marker.isConnected)return;
+      root.innerHTML=panel('Buat dokumen dari agenda',`
+        <div class="pk-bar"><p>Opsional · Pilih kegiatan dan periode, lalu centang nomor yang ingin dicetak. Draf dan dokumen dikerjakan di perangkat ini.</p>
+        ${btn('pkOpen','Buka proyek .simansur')}<input type="file" id="pkLocal" accept=".simansur" hidden></div>
+        <div class="pk-grid">${input('pkFilter','Cari kegiatan, periode atau tim','','type="search"')}
+        ${select('pkType','Jenis',option('','Semua jenis')+option('Rutin','Rutin')+option('Nonrutin','Nonrutin'))}
+        ${select('pkYear','Tahun',option('','Semua tahun')+[...new Set(packs.map(p=>p.year))].sort().reverse().map(y=>option(y,y)).join(''))}</div>
         <div id="pkList"></div>`);
       const render=()=>{
-        const items=packs.slice().reverse().filter(p=>norm(title(p)+' '+p.team+' '+type(p)).includes(norm($('pkFilter').value)));
+        const items=packs.slice().reverse().filter(p=>(!$('pkYear').value||String(p.year)===$('pkYear').value)&&(!$('pkType').value||type(p)===$('pkType').value)&&norm(title(p)+' '+p.team+' '+type(p)).includes(norm($('pkFilter').value)));
         $('pkList').innerHTML=items.map(p=>`<button class="pk-card" data-pk="${esc(p.id)}">
           <span><b>${esc(title(p))}</b><small>${esc(p.team)} · ${type(p)} · ${date(p.start)} – ${date(p.end)}</small></span>
           <span>${p.n} SPK · ${p.m} BAST <progress max="${p.n||1}" value="${p.m}" aria-label="BAST terbit"></progress></span><i class="bi bi-chevron-right"></i></button>`).join('')||hint(packs.length?'Paket tidak ditemukan.':'Paket otomatis terbentuk saat tim mengambil nomor SPK mitra.');
       };
       render();act('pkFilter',render,'input');
       $('pkList').onclick=e=>{const b=e.target.closest('[data-pk]');if(b)detail(b.dataset.pk);};
-      act('pkFirst',()=>start('KAT-01'));
-      if(access.editor)act('pkManage',()=>documents({access,draft:{jobs:[]},rows:[]},'SPK'));
-    }catch(e){root.innerHTML=hint(e.message)+btn('pkReload','Muat ulang');act('pkReload',list);}
+      act('pkType',render,'change');act('pkYear',render,'change');
+      act('pkOpen',()=>$('pkLocal').click());
+      act('pkLocal',async e=>{
+        const file=e.target.files[0];e.target.value='';if(!file)return;
+        if(file.size>32000000)throw Error('Berkas proyek terlalu besar.');
+        const q=JSON.parse(await file.text());
+        if(q.format!==1||!packs.some(p=>p.id===q.id))throw Error('Proyek tidak dikenal atau kegiatan tidak dapat diakses.');
+        await detail(q.id,q);
+      },'change');
+    }catch(e){if(marker.isConnected){root.innerHTML=hint(e.message)+btn('pkReload','Muat ulang');act('pkReload',list);}}
   }
-  async function detail(packId){
+  function project(data,kind){
+    const {p,draft,rows,templates}=data;
+    const content=JSON.stringify({format:1,id:p.id,kind,ids:rows.map(r=>r.spk.id),draft,templates});
+    MergeWord.download(content,'Proyek-'+kind+'-'+p.year+'.simansur');
+    dirty=false;
+    if($('pkState'))$('pkState').textContent='Proyek diunduh · Simpan di tempat aman';
+  }
+  async function detail(packId,q={}){
     root.innerHTML=loading;
-    try {const data=await api('paketDetail',{packId});edit(data);}
-    catch(e){root.innerHTML=hint(e.message)+btn('pkBack','Semua paket');act('pkBack',list);}
+    const marker=root.firstChild;
+    try{
+      const data=await api('paketDetail',{packId});
+      if(!marker.isConnected)return;
+      data.all=data.rows;data.templates={};
+      const kind=q.kind==='BAST'?'BAST':'SPK';
+      if(q.format){
+        const d=q.draft;
+        if(!Array.isArray(q.ids)||!q.ids.every(id=>data.all.some(r=>r.spk.id===id))||
+           !Array.isArray(d.jobs)||!d.jobs.length||d.jobs.length>200||d.jobs.some(j=>typeof j.name!=='string'||!Number.isSafeInteger(j.rate)||j.rate<0)||
+           data.p.jobs&&JSON.stringify(data.p.jobs)!==JSON.stringify(d.jobs))throw Error('Data pekerjaan atau nomor telah berubah. Buka ulang dari agenda.');
+        const items={};
+        for(const r of data.all){
+          const v=d.items[r.spk.id];if(!v)continue;
+          for(const k of ['vol','real'])if(!Array.isArray(v[k])||v[k].length!==d.jobs.length||v[k].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('Periksa volume dalam proyek.');
+          items[r.spk.id]={role:data.p.jobs?r.role:v.role,vol:v.vol,real:v.real,extra:v.extra};
+        }
+        data.draft={...data.draft,items,jobs:d.jobs,extra:(d.extra||[]).filter(k=>/^extra_[a-z0-9_]+$/.test(k)),ppk:String(d.ppk||'')};
+        for(const k of ['SPK','BAST'])if(q.templates?.[k]){
+          MergeWord.read(Uint8Array.from(atob(q.templates[k]),c=>c.charCodeAt(0)),k);
+          data.templates[k]=q.templates[k];
+        }
+      }
+      data.rows=data.all.filter(r=>q.ids?q.ids.includes(r.spk.id):!q.numbers||q.numbers.includes(r[kind.toLowerCase()]?.number));
+      choose(data,kind);
+    }catch(e){if(marker.isConnected){root.innerHTML=hint(e.message)+btn('pkBack','Semua kegiatan');act('pkBack',list);}}
   }
+  function choose(data,kind){
+    const {all,p}=data,selected=new Set(data.rows);
+    root.innerHTML=header(p,all)+panel('Pilih nomor dari agenda',`
+      <div class="pk-grid">${select('pickKind','Dokumen',option('SPK','SPK')+option('BAST','BAST'))}${input('pickFind','Nama mitra atau nomor','','type="search"')}</div>
+      <div class="pk-bar"><label><input type="checkbox" id="pickAll"> Pilih semua hasil</label><span id="pickCount" role="status"></span></div>
+      <details class="mb-2"><summary>Pilih rentang nomor</summary>
+      <div class="pk-grid">${select('rangeFrom','Dari nomor','')}${select('rangeTo','Sampai nomor','')}${btn('applyRange','Pilih rentang')}</div></details>
+      <div id="pickRows" class="pk-scroll"></div>
+      <div class="pk-bar mt-3">${btn('pickBack','Kembali')}${btn('pickGo','Isi rincian ›',true)}</div>`);
+    $('pickKind').value=kind;
+    act('pkBack',list);act('pickBack',list);
+    let shown=[];
+    const eligible=r=>kind==='SPK'||r.bast;
+    function count(){
+      const n=all.filter(r=>eligible(r)&&selected.has(r)).length;
+      $('pickCount').textContent=n+' nomor '+kind+' dipilih';
+      $('pickGo').disabled=!n;
+      $('pickAll').checked=!!shown.length&&shown.every(r=>selected.has(r));
+      $('pickAll').indeterminate=!$('pickAll').checked&&shown.some(r=>selected.has(r));
+    }
+    function render(){
+      const q=norm($('pickFind').value);
+      shown=all.filter(r=>eligible(r)&&norm([r.person.name,r.spk.number,r.bast?.number].join(' ')).includes(q));
+      const options=shown.map((r,i)=>option(i,r[kind.toLowerCase()].number)).join('');
+      $('rangeFrom').innerHTML=$('rangeTo').innerHTML=options;
+      $('rangeTo').selectedIndex=shown.length-1;
+      $('applyRange').disabled=!shown.length;
+      $('pickRows').innerHTML=shown.map((r,i)=>`<label class="pk-hit"><input type="checkbox" value="${i}" ${selected.has(r)?'checked':''}><span>${esc(r.person.name)}<small>${esc(r.spk.number)} · ${esc(r.bast?.number||'BAST belum terbit')}</small></span></label>`).join('')||hint(kind==='BAST'&&!all.some(r=>r.bast)?'Belum ada BAST terbit. Gunakan Ambil Nomor saat pekerjaan selesai.':'Tidak ada nomor yang cocok.');
+      count();
+    }
+    act('applyRange',()=>{
+      const a=+$('rangeFrom').value,b=+$('rangeTo').value;
+      if(a>b)throw Error('Pilih nomor awal sebelum nomor akhir.');
+      selected.clear();shown.slice(a,b+1).forEach(r=>selected.add(r));render();
+    });
+    act('pickKind',e=>{kind=e.target.value;render();},'change');
+    act('pickFind',render,'input');
+    act('pickAll',e=>{shown.forEach(r=>e.target.checked?selected.add(r):selected.delete(r));render();},'change');
+    act('pickRows',e=>{const r=shown[e.target.value];if(e.target.checked)selected.add(r);else selected.delete(r);count();},'change');
+    act('pickGo',()=>{data.rows=all.filter(r=>eligible(r)&&selected.has(r));edit(data,kind);});
+    render();window.scrollTo(0,0);
+  }
+
   function header(p,rows){
     return `<div class="pk-bar mb-3">${btn('pkBack','‹ Semua paket')}<span>${esc(p.team)} · ${type(p)} · ${rows.length} SPK · ${rows.filter(r=>r.bast).length} BAST</span></div>
       <h2>${esc(title(p))}</h2><p>${date(p.start)} – ${date(p.end)} · ${esc(p.code)}</p>`;
   }
   function edit(data,kind='SPK'){
     const {p,rows,draft:d}=data, {items,jobs}=d, key=kind==='SPK'?'vol':'real';
-    const mine=p.spk==='KAT-01'&&app.v2?app.ppk:p.team===app.team, left=rows.filter(r=>!r.bast);
     const taskList=rows.flatMap(r=>r.tasks||[]);
     if(!jobs.length)jobs.push({name:'',rate:0});
     const values=rows.map(r=>items[r.spk.id]??={role:r.role,vol:jobs.map(()=>0),real:jobs.map(()=>0)});
     const touch=()=>{dirty=true;$('pkState').textContent='Perubahan belum tersimpan';};
     root.innerHTML=header(p,rows)+
-      panel('Nomor terhubung',`<div class="pk-bar"><span>${left.length} SPK menunggu BAST</span>
-        <div>${mine?btn('pkMore','Tambah SPK')+' '+(left.length?btn('pkBast','Ambil nomor BAST',true):''):''}</div></div>
-        <details><summary>Lihat pasangan nomor dan mitra</summary><div class="pk-scroll"><table><thead><tr><th>Nama mitra</th><th>Nomor SPK</th><th>Nomor BAST</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.person.name)}</td><td>${esc(r.spk.number)}</td><td>${esc(r.bast?.number||'Belum terbit')}</td></tr>`).join('')}</tbody></table></div></details>`)+
+      panel('Nomor dan mitra',`<div class="pk-bar"><strong>${rows.length} penerima dipilih</strong>${btn('pkSelectionEdit','Ubah pilihan')}</div>`)+
       panel('1 · Rincian pekerjaan',`${input('pkPpk','Nama PPK',d.ppk,'maxlength="150"')}
         <div id="pkJobs"></div>${btn('pkAddJob','+ Jenis pekerjaan')}
         <div class="pk-bar mt-4">${select('pkKind','Isian volume',option('SPK','SPK · Target')+option('BAST','BAST · Realisasi'))}
         <div>${key==='real'?btn('pkCopy','Salin target'):''} ${btn('pkExcel','Impor volume Excel')}<input type="file" id="pkRecipient" accept=".xlsx" hidden></div></div>
         <p>Isi volume atau tempel sel dari Excel. Gunakan 0 untuk pekerjaan yang tidak ditugaskan. Nomor dan identitas mengikuti agenda.</p>
         <div id="pkMatrix" class="pk-scroll"></div>`)+
-      `<div class="pk-bar pk-bottom"><span id="pkState" role="status">${dirty?'Perubahan belum tersimpan':d.version?'Draf tersimpan · v'+d.version:'Draf baru'}</span>
-      <div>${btn('pkSave','Simpan draf')} ${btn('pkDoc','Lanjut ke Word ›',true)}</div></div>`;
+      `<div class="pk-bar pk-bottom"><span id="pkState" role="status">${dirty?'Perubahan belum tersimpan':'Lokal · Unduh proyek untuk melanjutkan nanti'}</span>
+      <div>${btn('pkSave','Unduh proyek')} ${btn('pkDoc','Lanjut ke Word ›',true)}</div></div>`;
     $('pkKind').value=kind;
     act('pkBack',list);
-    if(app.v2&&p.spk==='KAT-01'&&mine)$('pkMore').hidden=true;
-    if(mine)act('pkMore',()=>{if(discard())start(p.spk,p.id);});
-    if(mine&&left.length)act('pkBast',()=>{if(discard())start(p.bast,p.id);});
+    act('pkSelectionEdit',()=>choose(data,kind));
     act('pkPpk',e=>{d.ppk=e.target.value;touch();},'input');
-    act('pkKind',e=>edit(data,e.target.value),'change');
+    act('pkKind',e=>{const k=e.target.value;if(k==='BAST'&&rows.some(r=>!r.bast)){e.target.value=kind;choose(data,k);}else edit(data,k);},'change');
     function sum(i){$('pkSum'+i).textContent=money(values[i][key].reduce((n,v,j)=>n+v*jobs[j].rate,0));}
     function matrix(){
       $('pkMatrix').innerHTML=`<table><thead><tr><th>Mitra</th><th>Jabatan kegiatan</th>${jobs.map((j,i)=>`<th>${esc(p.jobs?'Pekerjaan '+(i+1):j.name||'Pekerjaan '+(i+1))}</th>`).join('')}<th>Honor</th></tr></thead>
@@ -423,7 +566,7 @@ window.Paket = (() => {
         act('job'+i,e=>{j.name=e.target.value;touch();},'input');
         act('job'+i,matrix,'change');
         act('rate'+i,e=>{j.rate=e.target.valueAsNumber;values.forEach((_,i)=>sum(i));touch();},'input');
-        if(jobs.length>1)act('del'+i,()=>{if(confirm('Hapus pekerjaan ini beserta target dan realisasinya?')){jobs.splice(i,1);values.forEach(v=>{v.vol.splice(i,1);v.real.splice(i,1);});draw();touch();}});
+        if(jobs.length>1)act('del'+i,()=>{if(confirm('Hapus pekerjaan ini beserta target dan realisasinya?')){jobs.splice(i,1);Object.values(items).forEach(v=>{v.vol.splice(i,1);v.real.splice(i,1);});draw();touch();}});
       });matrix();
     }
     draw();
@@ -436,7 +579,7 @@ window.Paket = (() => {
     }
     act('pkAddJob',()=>{
       if(jobs.length>=30)throw Error('Maksimal 30 pekerjaan.');
-      jobs.push({name:'',rate:0});values.forEach(v=>{v.vol.push(0);v.real.push(0);});draw();touch();$('job'+(jobs.length-1)).focus();
+      jobs.push({name:'',rate:0});Object.values(items).forEach(v=>{v.vol.push(0);v.real.push(0);});draw();touch();$('job'+(jobs.length-1)).focus();
     });
     if(key==='real')act('pkCopy',()=>{if(confirm('Ganti seluruh realisasi dengan target?')){values.forEach(v=>v.real=[...v.vol]);matrix();touch();}});
     act('pkExcel',()=>$('pkRecipient').click());
@@ -444,30 +587,33 @@ window.Paket = (() => {
       const f=e.target.files[0];e.target.value='';if(!f)return;
       await importVolume(f,rows,jobs,values,key);matrix();touch();
     },'change');
-    async function save(){
+    function validate(){
       if(!p.jobs&&!checkFields(root,[
         ...[...root.querySelectorAll('select[data-row]')].map(el=>[el,!el.value&&'Pilih jabatan.']),
         ...jobs.flatMap((j,i)=>[[ $('job'+i),!j.name.trim()&&'Isi nama pekerjaan.'],[$('rate'+i),(!Number.isSafeInteger(j.rate)||j.rate<0)&&'Isi tarif yang valid.']])
       ]))return false;
       if(!rows.length)throw Error('Paket belum memiliki SPK aktif.');
-      root.inert=true;
-      try{
-        const saved=await api('paketSave',{packId:p.id,...d});
-        d.version=saved.version;dirty=false;$('pkState').textContent='Draf tersimpan · v'+saved.version;
-      }finally{root.inert=false;}
+      if(new Set(jobs.map(j=>MergeWord.key(j.name))).size!==jobs.length)throw Error('Gunakan nama pekerjaan yang berbeda.');
+      for(const [i,v] of values.entries())for(const k of ['real','vol']){
+        if(v[k].some((n,c)=>!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(n*jobs[c].rate)||p.jobs&&n&&!rows[i].tasks.some(t=>t.i===c)))throw Error('Periksa volume dan penugasan '+rows[i].person.name);
+      }
+      return true;
     }
-    act('pkSave',save);
-    act('pkDoc',async()=>{
-      if(kind==='BAST'&&!rows.some(r=>r.bast))throw Error('Ambil nomor BAST terlebih dahulu.');
-      if((dirty||!d.version)&&await save()===false)return;
-      documents(data,kind);
+    act('pkSave',()=>{if(validate())project(data,kind);});
+    act('pkDoc',()=>{
+      if(kind==='BAST'&&rows.some(r=>!r.bast))return choose(data,kind);
+      if(validate())documents(data,kind);
+    });
+  }
+  async function excel(){
+
+    if(!window.XLSX)await new Promise((ok,fail)=>{
+      const s=document.createElement('script');s.src='vendor/xlsx.full.min.js';s.onload=ok;s.onerror=()=>fail(Error('Pustaka Excel gagal dimuat.'));document.head.append(s);
     });
   }
   async function importVolume(file,rows,jobs,values,key){
     if(file.size>5e6)throw Error('Gunakan XLSX maksimal 5 MB.');
-    if(!window.XLSX)await new Promise((ok,fail)=>{
-      const s=document.createElement('script');s.src='vendor/xlsx.full.min.js';s.onload=ok;s.onerror=()=>fail(Error('Pustaka Excel gagal dimuat.'));document.head.append(s);
-    });
+    await excel();
     const book=XLSX.read(await file.arrayBuffer(),{sheets:0,sheetRows:5001});
     const [head,...raw]=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{header:1,defval:''});
     const names=head.map(norm), cols=jobs.map(j=>names.indexOf(norm(j.name)));
@@ -513,6 +659,8 @@ window.Paket = (() => {
     // Volume dan tarif terikat nama pekerjaan, tetap sama bila urutan berubah.
     const keys=d.jobs.map(j=>'volume_'+MergeWord.key(j.name));
     keys.forEach((k,i)=>{fields[k]='Volume · '+d.jobs[i].name;fields['tarif_'+k.slice(7)]='Tarif · '+d.jobs[i].name;fields['rupiah_'+k.slice(7)]='Tarif dan terbilang · '+d.jobs[i].name;});
+    d.extra??=[];
+    d.extra.forEach(k=>fields[k]='Tambahan · '+k.slice(6).replaceAll('_',' '));
     const vals=r=>{
       const v=d.items[r.spk.id],u=r.person;
       const map={spk:r.spk.number,tglspk:date(r.spk.date),nama:u.name,alamat:u.address,pekerjaan:u.work,jabatan:v.role,sobat:u.id,email:u.email,ppk:d.ppk,kegiatan:p.name,periode:p.period,mulai:date(p.start),akhir:date(p.end),instansi:'BPS Kabupaten Blora'};
@@ -534,31 +682,50 @@ window.Paket = (() => {
         map['rupiah_'+raw]=money(d.jobs[i].rate)+',00 ('+words(d.jobs[i].rate).replace(/\b\w/g,c=>c.toUpperCase())+' Rupiah)';
         if(!Object.hasOwn(fields,raw)&&!Object.hasOwn(map,raw))map[raw]=v[key][i];
       });
+      for(const k of d.extra)map[k]=v.extra?.[k]||'';
       return map;
     };
     root.innerHTML=(p?header(p,rows):btn('pkBack','‹ Semua paket'))+
       panel((p?'2 · Template Word ':'Template resmi · ')+kind,`
-      <div class="pk-bar"><div>${btn('pkOfficial','Muat resmi')} ${p?btn('pkOwn','Muat dari paket'):btn('pkChange','Beralih ke '+(kind==='SPK'?'BAST':'SPK'))} ${btn('pkUpload','Unggah DOCX')}<input type="file" id="pkFile" accept=".docx" hidden></div>${p?btn('pkEdit','‹ Rincian pekerjaan'):''}</div>
+      <div class="pk-bar"><div>${btn('pkOfficial','Muat resmi')} ${p?'':btn('pkChange','Beralih ke '+(kind==='SPK'?'BAST':'SPK'))} ${btn('pkUpload','Buka DOCX lokal')}<input type="file" id="pkFile" accept=".docx" hidden></div>${p?btn('pkEdit','‹ Rincian pekerjaan'):''}</div>
       <p class="pk-info" id="pkStatus" role="status">Unggah dokumen Word atau muat template tersimpan. Cek kembali teks tetap seperti kegiatan, tanggal, tarif dan nama pejabat.</p>
+      ${p?`<details class="mb-3"><summary>Kolom tambahan per mitra</summary>
+        <div class="pk-bar">${input('extraName','Nama kolom','','placeholder="Contoh Lokasi tugas" maxlength="40"')}${btn('addExtra','Tambah kolom')}</div>
+        <div class="pk-scroll" id="extraTable"></div></details>`:''}
       <div id="pkWork" hidden>
       <div class="pk-tools">${select('pkField','Kolom pengganti',Object.keys(fields).map(k=>option(k,fields[k])).join(''))}
         ${btn('pkMap','Tandai teks',true)}${btn('pkUndo','Urungkan')}</div>
       <p id="pkSelection" role="status">Sorot teks pada satu paragraf, pilih kolom, lalu tekan Tandai teks.</p>
       <div class="pk-paper" id="pkPaper" tabindex="0"></div>
-      <div class="pk-bar">${p?btn('pkSaveDoc','Simpan untuk paket'):''}${access.editor?btn('pkPublish','Simpan sebagai resmi'):''}</div></div>`)+
+      <div class="pk-bar">${p?btn('pkSaveDoc','Unduh proyek'):''}${!p&&access.editor?btn('pkPublish','Simpan sebagai resmi'):''}</div></div>`)+
       (p?panel('3 · Periksa dan unduh',`<div class="pk-bar">${select('pkPerson','Pratinjau penerima',targets.map((r,i)=>option(i,r.person.name+' · '+r[kind.toLowerCase()].number)).join(''))}
       <div>${btn('pkOne','Unduh satu DOCX',targets.length===1)} ${targets.length>1?btn('pkZip','Unduh '+targets.length+' '+kind+' (.zip)',true):''}</div></div>
       <p>Pratinjau menampilkan teks. Periksa tata letak di Word sebelum mencetak. Hanya nomor ${kind} aktif yang disertakan.</p><div id="pkPreview" class="pk-paper"></div>`):'');
     window.scrollTo(0,0);
     let doc,selection;
-    act('pkBack',list);
+    act('pkBack',()=>p?list():app.go('paket'));
     if(p){
-      act('pkEdit',()=>{if(discard())edit(data,kind);});
+      act('pkEdit',()=>{remember();edit(data,kind);});
+      function extras(){
+        $('extraTable').innerHTML=d.extra.length?`<table><thead><tr><th>Mitra</th>${d.extra.map(k=>'<th>'+esc(fields[k])+'</th>').join('')}</tr></thead><tbody>${targets.map((r,i)=>`<tr><td>${esc(r.person.name)}</td>${d.extra.map(k=>`<td><input class="form-control" aria-label="${esc(fields[k]+' '+r.person.name)}" maxlength="500" data-person="${i}" data-field="${esc(k)}" value="${esc(d.items[r.spk.id].extra?.[k])}"></td>`).join('')}</tr>`).join('')}</tbody></table>`:'';
+      }
+      extras();
+      act('addExtra',()=>{
+        const k='extra_'+MergeWord.key($('extraName').value);
+        if(!/^extra_[a-z0-9_]+$/.test(k)||fields[k])throw Error('Gunakan nama unik dengan huruf, angka atau spasi.');
+        d.extra.push(k);fields[k]='Tambahan · '+$('extraName').value.trim();
+        $('pkField').add(new Option(fields[k],k));$('pkField').value=k;$('extraName').value='';
+        dirty=true;extras();
+      });
+      act('extraTable',e=>{
+        const {person,field}=e.target.dataset,v=d.items[targets[person].spk.id];
+        (v.extra??={})[field]=e.target.value;dirty=true;preview();
+      },'input');
       act('pkPerson',preview,'change');
-      act('pkOwn',()=>load(false));
+
       act('pkOne',()=>exportRows([targets[+$('pkPerson').value]]));
       if(targets.length>1)act('pkZip',()=>exportRows(targets));
-      act('pkSaveDoc',()=>saveDoc(false));
+      act('pkSaveDoc',()=>{remember();project(data,kind);status('Proyek diunduh. Simpan di tempat aman.');});
     }else act('pkChange',()=>{if(discard())documents(data,kind==='SPK'?'BAST':'SPK');});
     const status=s=>{$('pkStatus').textContent=s;};
     function preview(){
@@ -593,24 +760,31 @@ window.Paket = (() => {
       doc.map(...selection,$('pkField').value);dirty=true;draw();status('Penanda berubah. Simpan template agar dapat digunakan kembali.');
     });
     act('pkUndo',()=>{doc.undo();dirty=true;draw();});
-    const template=(official,extra={})=>api('template',{packId:p?.id,kind,official,...extra});
+    function remember(){
+      if(doc)data.templates[kind]=MergeWord.base64(doc.bytes());
+    }
+    if(p&&data.templates[kind]){
+      doc=MergeWord.read(Uint8Array.from(atob(data.templates[kind]),c=>c.charCodeAt(0)),kind);
+      draw();status('Template lokal dimuat.');
+    }
+    const template=(extra={})=>api('template',{packId:p?.id,kind,official:true,...extra});
     async function load(official){
-      if(!discard())return;
-      const result=await template(official);
+      if(doc&&dirty&&!confirm('Ganti template yang sedang diedit?'))return;
+      const result=await template();
       if(!paper.isConnected)return;
       doc=MergeWord.read(Uint8Array.from(atob(result.content),c=>c.charCodeAt(0)),kind);
       draw();status('Template '+(official?'resmi':'paket')+' dimuat. Periksa semua teks tetap sebelum mencetak.');
     }
     async function saveDoc(official){
       if(official&&!confirm('Ganti template resmi '+kind+' untuk semua tim? Pastikan tidak ada data pribadi contoh atau teks yang hanya berlaku untuk satu paket.'))return;
-      await template(official,{content:MergeWord.base64(doc.bytes())});
+      await template({content:MergeWord.base64(doc.bytes())});
       dirty=false;status('Template '+(official?'resmi':'paket')+' tersimpan.');
     }
     act('pkOfficial',()=>load(true));
-    if(access.editor)act('pkPublish',()=>saveDoc(true));
+    if(!p&&access.editor)act('pkPublish',()=>saveDoc(true));
     act('pkUpload',()=>$('pkFile').click());
     act('pkFile',async e=>{
-      const f=e.target.files[0];e.target.value='';if(!f||!discard())return;
+      const f=e.target.files[0];e.target.value='';if(!f||doc&&dirty&&!confirm('Ganti template yang sedang diedit?'))return;
       doc=MergeWord.read(new Uint8Array(await f.arrayBuffer()),kind);
       dirty=true;draw();status(f.name+' · '+kind+' · Periksa angka dan tanggal yang masih berupa teks biasa.');
     },'change');
@@ -626,7 +800,7 @@ window.Paket = (() => {
       root.inert=true;writing=true;
       try{
         const fresh=await api('paketDetail',{packId:p.id});
-        if(fresh.draft.version!==d.version||JSON.stringify(fresh.rows)!==JSON.stringify(rows))throw Error('Agenda atau draf berubah. Muat ulang paket.');
+        if(fresh.draft.version!==d.version||JSON.stringify(fresh.rows)!==JSON.stringify(data.all))throw Error('Agenda atau draf berubah. Muat ulang paket.');
         let zip,parts=[];
         if(batch.length>1)zip=new fflate.Zip((err,chunk,final)=>{
           if(err)throw err;parts.push(new Blob([chunk]));
@@ -644,5 +818,8 @@ window.Paket = (() => {
       }finally{root.inert=false;writing=false;}
     }
   }
-  return {init,category,open,refresh:()=>{indexes.clear();packPromise=null;current='';},clear:()=>{dirty=writing=false;indexes.clear();packPromise=null;form.replaceChildren();root.replaceChildren();}};
+  return {init,category,open,showDirectory,usulan:()=>start('KAT-01'),manage(){
+    if(!app.editor||!discard())return false;
+    documents({access:{editor:true},draft:{jobs:[]},rows:[]},'SPK');return true;
+  },refresh:()=>{indexes.clear();packPromise=null;current='';},clear:()=>{dirty=writing=false;current=requested=nextDetail='';$('view-kepka').replaceChildren();indexes.clear();packPromise=null;form.replaceChildren();root.replaceChildren();}};
 })();
